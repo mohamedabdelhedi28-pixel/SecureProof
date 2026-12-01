@@ -20,6 +20,20 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <groupId>tn.supcom.secureproof</groupId>
+            <artifactId>secureproof-iam</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>tn.supcom.secureproof</groupId>
+            <artifactId>secureproof-audit</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcprov-jdk18on</artifactId>
+        </dependency>
+        <dependency>
             <groupId>jakarta.platform</groupId>
             <artifactId>jakarta.jakartaee-api</artifactId>
         </dependency>

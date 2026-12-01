@@ -29,7 +29,7 @@ Par la présente, nous certifions sur l'honneur que :
 
 - L'architecture, la conception logicielle et l'implémentation métier de l'application SecureProof sont le fruit de notre propre travail d'équipe.
 - Aucun copier-coller de code, de diagrammes ou de documentations provenant d'un autre groupe de l'atelier n'a été effectué.
-- Toute source externe (bibliothèques open-source, articles de recherche et documentation technique, notamment WildFly/Jakarta EE) est correctement citée dans la documentation technique.
+- Toute source externe (bibliothèques open-source, articles de recherche et documentation technique, notamment WildFly/Jakarta EE/PASETO) est correctement citée dans la documentation technique.
 
 ---
 
@@ -41,25 +41,49 @@ L'utilisation de l'IA est limitée à l'assistance à la réflexion, à la relec
 
 ### 3.1. Tableau de transparence IA
 
-| Composant / Phase | IA utilisée (Nom/Version) | Pourcentage estimé de contenu généré | Rôle précis de l'IA & Prompts clés utilisés |
+| Composant / Phase | IA utilisée | % estimé | Rôle précis & Vérifications |
 |---|---|---:|---|
-| Phase 1 : Exigences (SRE) | Claude | 30 % | Relecture critique du cahier des charges. |
-| Phase 2 : Threat Modelling | ChatGPT (GPT-6) | 50% | Assistance à la modélisation des menaces STRIDE, à l'analyse des risques OWASP et à la conception de l'architecture sécurisée.|
-| Phase 3 : Amorçage CI/CD & Squelette | Claude Sonnet 4.6 | 25 % | Structuration Maven multi-modules Java 25, workflow GitHub Actions (Gitleaks + test d'architecture), scripts WildFly CLI et squelette Vite/React/TypeScript. |
-| Développement Backend | Non utilisé à ce stade | 0 % | Aucun recours à l'IA pour cette partie à ce stade. |
-| Développement Frontend | Non utilisé à ce stade | 0 % | Aucun recours à l'IA pour cette partie à ce stade. |
-| Moteur de Dissimulation | Non utilisé à ce stade | 0 % | Aucun recours à l'IA pour cette partie à ce stade. |
+| Phase 1 : Exigences (SRE) | Claude Sonnet 4.6 | 30 % | Relecture critique du cahier des charges. Vérifié par l'équipe. |
+| Phase 2 : Threat Modelling | ChatGPT (GPT-6) | 50 % | Assistance modélisation STRIDE / OWASP Risk Rating. Chaque contre-mesure relue et validée individuellement. |
+| Phase 3 : Amorçage CI/CD & Squelette | Claude Sonnet 4.6 | 25 % | Structure Maven multi-modules Java 25, workflow GitHub Actions (Gitleaks + test d'architecture), scripts WildFly CLI, squelette Vite/React/TypeScript. |
+| Sprint 2 — Module IAM | Claude Sonnet 4.6 | 40 % | Structuration des classes PASETO v4.public (Ed25519), Argon2id, InMemoryIdentityStore, PasetoAuthFilter. Paramètres Argon2id vérifiés sur recommandations OWASP ; implémentation PAE relue contre la spécification PASETO RFC. |
+| Sprint 2 — Module Audit | Claude Sonnet 4.6 | 35 % | Structuration ChainedAuditService (chaînage HMAC-SHA256), LogSanitizer (patterns CRLF / données sensibles). Logique de chaînage vérifiée manuellement sur les tests d'intégrité. |
+| Sprint 2 — GlobalExceptionMapper | Claude Sonnet 4.6 | 30 % | Mise en forme RFC 9457, structure des champs Problem Details. Contenu vérifié contre le RFC 9457. |
+| Sprint 2 — DocumentResource | Claude Sonnet 4.6 | 25 % | Structure des endpoints REST, intégration OwnershipGuard, appels audit. Anti-IDOR vérifié contre OWASP API Security Top 10 (BOLA/IDOR). |
+| Développement Frontend | Non utilisé | 0 % | — |
+| Moteur de Dissimulation | Non utilisé | 0 % | — |
 
-### 3.2. Prompt clé utilisé durant la Phase 1
+### 3.2. Prompts clés — Sprint 2
 
-> Nous avons écrit le cahier des charges de SecureProof, une application PWA/SPA développée avec Jakarta EE 11. Joue le rôle d'un examinateur critique et interroge-nous pour faire ressortir les zones floues, les suppositions sans justification et les contradictions possibles entre le chiffrement, la stéganographie, le watermarking et le fingerprinting.
+**Prompt IAM :**
+> Nous implémentons PASETO v4.public en Java 25 (Jakarta EE 11 / WildFly 42). Génère la structure du Pre-Authentication Encoding (PAE) conforme à la spécification PASETO, le provider Ed25519 `@ApplicationScoped` CDI avec `@PostConstruct` pour la génération de clé, et le ContainerRequestFilter avec `@Priority(AUTHENTICATION)`. Les paramètres Argon2id doivent respecter le seuil OWASP minimum (m=12 288 Ko, t=3, p=1) via BouncyCastle.
 
-### 3.3. Prompt clé utilisé durant la Phase 2
+**Prompt Audit :**
+> Génère un service CDI `@ApplicationScoped` de journalisation append-only avec chaînage HMAC-SHA256 (clé aléatoire 256 bits) conforme aux exigences de non-répudiation. Chaque entrée doit couvrir tous ses champs plus le HMAC précédent, et `verifyChain()` doit détecter toute altération. Inclure un LogSanitizer qui neutralise les injections CRLF et masque les valeurs sensibles (mots de passe, tokens, Bearer headers) avant écriture.
 
-> Analyse la conception de SecureProof, une application PWA/SPA basée sur Jakarta EE 11, WildFly 42 et Java 25. Examine les menaces spécifiques à son architecture et à ses mécanismes de stéganographie, watermarking et fingerprinting. Propose une modélisation STRIDE contextualisée, des contre-mesures techniques, une évaluation des risques selon OWASP Risk Rating et des recommandations pour renforcer l'architecture sécurisée.
+### 3.3. Vérifications de sécurité effectuées sur le code assisté par IA
+
+- **PASETO PAE** : relecture ligne à ligne contre la spécification PASETO v4 (https://github.com/paseto-standard/paseto-spec). Encodage little-endian 64 bits du nombre de pièces et de leur longueur confirmé.
+- **Argon2id** : paramètres vérifiés contre les recommandations OWASP Password Storage Cheat Sheet (configuration « MINIMUM » : m≥12288, t≥3, p=1).
+- **Comparaison en temps constant** : utilisation de `MessageDigest.isEqual()` pour le HMAC et le hash Argon2id — vérifiée comme résistante aux attaques temporelles.
+- **Anti-énumération** : dummy hash effectué même si l'email est inconnu lors de l'authentification — comportement vérifié dans `InMemoryIdentityStore.authenticate()`.
+- **Anti-IDOR** : `OwnershipGuard.requireOwner()` vérifie que le principal authentifié est propriétaire de la ressource ou admin — couverture testée manuellement.
+- **LogSanitizer** : tests unitaires `LogSanitizerTest.java` couvrent les cas CRLF, password=, Bearer token, et entrée nulle.
+
 ---
 
-## 4. Signatures des membres
+## 4. Sources & Références Techniques
+
+- Spécification PASETO v4 : https://github.com/paseto-standard/paseto-spec
+- OWASP Password Storage Cheat Sheet : https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
+- OWASP API Security Top 10 (BOLA/IDOR) : https://owasp.org/www-project-api-security/
+- RFC 9457 — Problem Details for HTTP APIs
+- BouncyCastle Argon2 API : https://www.bouncycastle.org/documentation/documentation/
+- WildFly 42 / RESTEasy documentation
+
+---
+
+## 5. Signatures des membres
 
 En inscrivant nos noms ci-dessous dans le commit de validation, nous signons électroniquement ce document et nous engageons sur l'exactitude des informations fournies.
 
@@ -67,6 +91,8 @@ En inscrivant nos noms ci-dessous dans le commit de validation, nous signons él
 - **ABDELHEDI Mohamed** : Engagé / Date : 11-11-2026
 - **IBEN ROMDHANE Rayen** : Engagé / Date : 11-11-2026
 
+Sprint 2 — mise à jour : 30-11-2026
+
 ---
 
-**Note :** Ce document sera mis à jour à chaque phase de l'atelier afin de refléter les contributions de l'équipe et les éventuelles utilisations supplémentaires des outils d'intelligence artificielle.
+**Note :** Ce document est mis à jour à chaque sprint afin de refléter les contributions de l'équipe et les utilisations des outils d'IA.

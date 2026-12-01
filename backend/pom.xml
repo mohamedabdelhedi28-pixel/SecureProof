@@ -11,6 +11,8 @@
 
     <modules>
         <module>secureproof-pdf-engine</module>
+        <module>secureproof-iam</module>
+        <module>secureproof-audit</module>
         <module>secureproof-api</module>
     </modules>
 
@@ -34,6 +36,17 @@
                 <groupId>org.junit.jupiter</groupId>
                 <artifactId>junit-jupiter</artifactId>
                 <version>${junit.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcprov-jdk18on</artifactId>
+                <version>1.78.1</version>
+            </dependency>
+            <dependency>
+                <groupId>org.eclipse.parsson</groupId>
+                <artifactId>parsson</artifactId>
+                <version>1.1.7</version>
                 <scope>test</scope>
             </dependency>
         </dependencies>

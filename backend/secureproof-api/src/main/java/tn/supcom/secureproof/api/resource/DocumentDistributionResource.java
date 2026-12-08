@@ -32,6 +32,7 @@ import tn.supcom.secureproof.common.web.RequestMetadata;
 import tn.supcom.secureproof.iam.guard.OwnershipGuard;
 import tn.supcom.secureproof.iam.model.Roles;
 import tn.supcom.secureproof.iam.model.UserAccount;
+import tn.supcom.secureproof.iam.model.UserRole;
 import tn.supcom.secureproof.iam.session.CurrentSession;
 import tn.supcom.secureproof.iam.store.UserRepository;
 
@@ -40,8 +41,9 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Distribution of one document (EF-11 .. EF-14, EF-18 history). Owner of the document or
- * administrator only — a foreign document answers 404 (OwnershipGuard).
+ * Distribution of one document (EF-11 .. EF-14, EF-18 history). Distributing: owner or
+ * administrator; reading the history: also analysts. A foreign document answers 404.
+ * The fingerprint/recipient link is shown to analysts and administrators only (SEC-AUTHZ-05).
  */
 @Path("/documents/{documentId}/distributions")
 @RequestScoped
@@ -93,15 +95,17 @@ public class DocumentDistributionResource {
         }
         var arr = Json.createArrayBuilder();
         Map<String, String> emails = emails(created);
-        created.forEach(d -> arr.add(toDto(d, emails, 0L, true)));
+        created.forEach(d -> arr.add(toDto(d, emails, 0L, true, seesFingerprints())));
         return Response.status(Response.Status.CREATED).entity(arr.build()).build();
     }
 
     /** History of the document's distributions, newest first (EF-18), with download counts (EF-15). */
     @GET
-    @RolesAllowed({Roles.EMETTEUR, Roles.ADMIN})
+    @RolesAllowed({Roles.EMETTEUR, Roles.ADMIN, Roles.ANALYSTE})
     public Response list(@PathParam("documentId") String documentId) {
-        DocumentRecord doc = loadAuthorized(documentId);
+        DocumentRecord doc = currentSession.hasRole(UserRole.ANALYSTE)
+                ? documents.findById(Inputs.requireUuid(documentId)).orElseThrow(ProblemException::notFound)
+                : loadAuthorized(documentId);
         List<DistributionRecord> all = distributions.findByDocument(doc.id());
         Map<String, Long> downloads = distributions.downloadCounts(doc.id());
         Map<String, String> emails = emails(all);
@@ -112,7 +116,7 @@ public class DocumentDistributionResource {
                 audit.record(AuditEventType.SECURITY_ALERT, AuditContext.from(requestMetadata), "FAILURE",
                         "Distribution " + d.id() + " failed its HMAC check: possible database tampering");
             }
-            arr.add(toDto(d, emails, downloads.getOrDefault(d.id(), 0L), intact));
+            arr.add(toDto(d, emails, downloads.getOrDefault(d.id(), 0L), intact, seesFingerprints()));
         }
         return Response.ok(arr.build()).build();
     }
@@ -140,18 +144,23 @@ public class DocumentDistributionResource {
                 .collect(Collectors.toMap(UserAccount::id, UserAccount::email));
     }
 
-    static JsonObject toDto(DistributionRecord d, Map<String, String> emails, long downloads, boolean intact) {
+    private boolean seesFingerprints() {
+        return currentSession.hasRole(UserRole.ADMIN) || currentSession.hasRole(UserRole.ANALYSTE);
+    }
+
+    static JsonObject toDto(DistributionRecord d, Map<String, String> emails, long downloads, boolean intact,
+                            boolean withFingerprint) {
         var b = Json.createObjectBuilder()
                 .add("id", d.id())
                 .add("documentId", d.documentId())
                 .add("recipientId", d.recipientId())
                 .add("recipientEmail", emails.getOrDefault(d.recipientId(), ""))
-                .add("fingerprintId", d.fingerprintId())
                 .add("copySha256", d.copySha256())
                 .add("distributedAt", d.distributedAt().toString())
                 .add("active", d.active())
                 .add("downloads", downloads)
                 .add("referenceIntegrity", intact);
+        if (withFingerprint) b.add("fingerprintId", d.fingerprintId());
         if (d.revokedAt() != null) b.add("revokedAt", d.revokedAt().toString());
         return b.build();
     }

@@ -283,6 +283,7 @@ public class DocumentProtectionServiceTest {
         }
         public Optional<DistributionRecord> findById(String id) { return Optional.ofNullable(byId.get(id)); }
         public List<DistributionRecord> findByDocument(String doc) { return byId.values().stream().filter(d -> d.documentId().equals(doc)).toList(); }
+        public List<DistributionRecord> findRecent(int limit) { return byId.values().stream().limit(limit).toList(); }
         public List<DistributionRecord> findByRecipient(String r) { return byId.values().stream().filter(d -> d.recipientId().equals(r)).toList(); }
         public List<DistributionRecord> findByDocumentAndCopySha(String doc, String sha) {
             return byId.values().stream().filter(d -> d.documentId().equals(doc) && d.copySha256().equals(sha)).toList();

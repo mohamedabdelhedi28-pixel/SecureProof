@@ -24,6 +24,7 @@ GRANT UPDATE (revoked_at, revoked_by) ON secureproof.distributions   TO 'securep
 --    ^ a distribution is never deleted; only its revocation may be written (column grant),
 --      and only once (trigger below).
 GRANT SELECT, INSERT                 ON secureproof.distribution_downloads TO 'secureproof_app'@'%';
+GRANT SELECT, INSERT                 ON secureproof.analyses         TO 'secureproof_app'@'%';
 GRANT SELECT, INSERT, DELETE         ON secureproof.revoked_sessions TO 'secureproof_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON secureproof.login_locks      TO 'secureproof_app'@'%';
 
@@ -55,6 +56,13 @@ DROP TRIGGER IF EXISTS distributions_revocation_only;
 DROP TRIGGER IF EXISTS distributions_no_delete;
 DROP TRIGGER IF EXISTS distribution_downloads_no_update;
 DROP TRIGGER IF EXISTS distribution_downloads_no_delete;
+
+DROP TRIGGER IF EXISTS analyses_no_update;
+DROP TRIGGER IF EXISTS analyses_no_delete;
+CREATE TRIGGER analyses_no_update BEFORE UPDATE ON secureproof.analyses
+    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'analyses is append-only';
+CREATE TRIGGER analyses_no_delete BEFORE DELETE ON secureproof.analyses
+    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'analyses is append-only';
 
 DELIMITER //
 CREATE TRIGGER distributions_revocation_only BEFORE UPDATE ON secureproof.distributions

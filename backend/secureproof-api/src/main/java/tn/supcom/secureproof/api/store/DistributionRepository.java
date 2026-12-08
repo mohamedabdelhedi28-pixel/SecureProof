@@ -19,6 +19,9 @@ public interface DistributionRepository {
     /** Newest first. */
     List<DistributionRecord> findByDocument(String documentId);
 
+    /** The most recent distributions of all documents, at most {@code limit} (investigation). */
+    List<DistributionRecord> findRecent(int limit);
+
     /** Newest first. */
     List<DistributionRecord> findByRecipient(String recipientId);
 

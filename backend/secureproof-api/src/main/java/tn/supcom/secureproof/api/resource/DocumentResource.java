@@ -26,6 +26,7 @@ import tn.supcom.secureproof.common.web.RequestMetadata;
 import tn.supcom.secureproof.engine.PdfMagicBytesValidator;
 import tn.supcom.secureproof.iam.guard.OwnershipGuard;
 import tn.supcom.secureproof.iam.model.Roles;
+import tn.supcom.secureproof.iam.model.UserRole;
 import tn.supcom.secureproof.iam.session.CurrentSession;
 
 import java.io.ByteArrayOutputStream;
@@ -143,9 +144,11 @@ public class DocumentResource {
     /** Verification history of one document (EF-10), newest first. */
     @GET
     @Path("/{id}/verifications")
-    @RolesAllowed({Roles.EMETTEUR, Roles.ADMIN})
+    @RolesAllowed({Roles.EMETTEUR, Roles.ADMIN, Roles.ANALYSTE})
     public Response verificationHistory(@PathParam("id") String id) {
-        DocumentRecord doc = loadAuthorized(id);
+        DocumentRecord doc = currentSession.hasRole(UserRole.ANALYSTE)
+                ? store.findById(Inputs.requireUuid(id)).orElseThrow(ProblemException::notFound)
+                : loadAuthorized(id);
         var arr = Json.createArrayBuilder();
         verifications.findByDocument(doc.id()).forEach(v -> arr.add(Json.createObjectBuilder()
                 .add("id", v.id())

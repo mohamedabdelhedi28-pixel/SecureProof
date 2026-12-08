@@ -11,6 +11,7 @@ import tn.supcom.secureproof.common.ratelimit.FixedWindowRateLimiter;
  *  - {@code secureproof.ratelimit.imports-per-minute}  (default 5, per user)
  *  - {@code secureproof.ratelimit.verifications-per-minute} (default 10, per user)
  *  - {@code secureproof.ratelimit.distributions-per-minute} (default 5, per user)
+ *  - {@code secureproof.ratelimit.analyses-per-minute} (default 5, per user)
  * Imports, verifications and distributions start PDF worker processes (a distribution, one
  * per recipient): they are the expensive operations.
  */
@@ -21,6 +22,7 @@ public class RateLimits {
     private FixedWindowRateLimiter importsPerUser;
     private FixedWindowRateLimiter verificationsPerUser;
     private FixedWindowRateLimiter distributionsPerUser;
+    private FixedWindowRateLimiter analysesPerUser;
 
     @PostConstruct
     void init() {
@@ -32,6 +34,8 @@ public class RateLimits {
                 Settings.getInt("secureproof.ratelimit.verifications-per-minute", 10), 60_000);
         distributionsPerUser = new FixedWindowRateLimiter(
                 Settings.getInt("secureproof.ratelimit.distributions-per-minute", 5), 60_000);
+        analysesPerUser = new FixedWindowRateLimiter(
+                Settings.getInt("secureproof.ratelimit.analyses-per-minute", 5), 60_000);
     }
 
     /** @return 0 if allowed, otherwise seconds to wait. */
@@ -52,5 +56,10 @@ public class RateLimits {
     /** @return 0 if allowed, otherwise seconds to wait. */
     public long acquireDistribution(String userId) {
         return distributionsPerUser.tryAcquire(userId);
+    }
+
+    /** @return 0 if allowed, otherwise seconds to wait. */
+    public long acquireAnalysis(String userId) {
+        return analysesPerUser.tryAcquire(userId);
     }
 }

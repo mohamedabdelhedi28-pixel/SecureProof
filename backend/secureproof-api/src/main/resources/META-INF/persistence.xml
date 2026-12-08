@@ -20,6 +20,7 @@
         <class>tn.supcom.secureproof.api.store.VerificationEntity</class>
         <class>tn.supcom.secureproof.api.store.DistributionEntity</class>
         <class>tn.supcom.secureproof.api.store.DownloadEntity</class>
+        <class>tn.supcom.secureproof.api.store.AnalysisEntity</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
 
         <properties>

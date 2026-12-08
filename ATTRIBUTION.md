@@ -50,7 +50,7 @@ L'utilisation de l'IA est limitée à l'assistance à la réflexion, à la relec
 | Sprint 2 — Module Audit | Claude Sonnet 4.6 | 35 % | Structuration ChainedAuditService (chaînage HMAC-SHA256), LogSanitizer (patterns CRLF / données sensibles). Logique de chaînage vérifiée manuellement sur les tests d'intégrité. |
 | Sprint 2 — GlobalExceptionMapper | Claude Sonnet 4.6 | 30 % | Mise en forme RFC 9457, structure des champs Problem Details. Contenu vérifié contre le RFC 9457. |
 | Sprint 2 — DocumentResource | Claude Sonnet 4.6 | 25 % | Structure des endpoints REST, intégration OwnershipGuard, appels audit. Anti-IDOR vérifié contre OWASP API Security Top 10 (BOLA/IDOR). |
-| Développement Frontend | Non utilisé | 0 % | — |
+| Développement Frontend | ChatGPT (GPT-6) | 60 % | Implémentation de l'interface, intégration API, tests navigateur locaux et documentation. |
 | Moteur de Dissimulation | Non utilisé | 0 % | — |
 
 ### 3.2. Prompts clés — Sprint 2

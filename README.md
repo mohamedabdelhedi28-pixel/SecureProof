@@ -26,6 +26,19 @@ secureproof/
 
 **Stack :** Java 25 · Jakarta EE 11 · WildFly 42 · MySQL 9.x (planifié) · React 18 + Vite
 
+### Frontend (PWA)
+
+L'application intégrée utilise l'API REST pour l'inscription, la connexion, l'import de PDF et la consultation des documents avec leur empreinte SHA-256 d'origine. La PWA propose un écran hors ligne et conserve en cache les ressources statiques de l'interface.
+
+L'atelier de développement présente les quatre rôles cibles avec des données synthétiques.
+
+| Rôle | Interfaces |
+|---|---|
+| Émetteur | Tableau de bord, documents, protection, vérification et distributions |
+| Destinataire | Copies attribuées, détail et statut d'accès |
+| Analyste de sécurité | Investigations, rapports et confiance d'attribution |
+| Administrateur | Gestion des utilisateurs et des rôles, journal d'audit |
+
 ---
 
 ## Choix de sécurité
@@ -72,14 +85,25 @@ secureproof/
 - Node.js 22+
 - WildFly 42 (`$JBOSS_HOME` pointant sur l'installation)
 
+### Lancement du frontend
+
+Depuis la racine du dépôt :
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+- [Application intégrée](http://127.0.0.1:5173/connexion) — le serveur Vite relaie `/api` vers WildFly sur `localhost:8080`.
+- [Atelier de développement](http://127.0.0.1:5173/atelier.html) — les quatre rôles sont accessibles sans API.
+
 ### Build complet
 
 ```bash
 # Backend (compile + tests unitaires + test d'architecture)
 mvn -f backend/pom.xml clean package
 
-# Frontend (PWA)
-npm --prefix frontend install
+# Frontend (PWA, après npm ci)
 npm --prefix frontend run build
 ```
 
@@ -93,7 +117,7 @@ npm --prefix frontend run build
 ./deploy/deploy.sh prod
 ```
 
-Les scripts CLI WildFly (`deploy/default-host.cli`, `deploy/add-api.cli`) configurent Undertow, les en-têtes de sécurité et déploient le WAR `secureproof-api.war`.
+Les scripts CLI WildFly (`deploy/default-host.cli`, `deploy/add-api.cli`) configurent Undertow et les en-têtes de sécurité. Le déploiement du WAR `secureproof-api.war`, le routage de la PWA et la connexion à l'API restent à valider sur WildFly.
 
 ### Variables d'environnement
 
@@ -116,10 +140,12 @@ Base : `https://<host>/api`
 | `POST` | `/documents?filename=…` | SUBMITTER, ADMIN | Upload PDF (corps `application/octet-stream`) |
 | `GET` | `/documents` | SUBMITTER, ADMIN | Liste des documents de l'utilisateur connecté |
 | `GET` | `/documents/{id}` | SUBMITTER, VERIFIER, ADMIN | Métadonnées d'un document |
-| `GET` | `/documents/{id}/verify` | SUBMITTER, VERIFIER, ADMIN | Vérification d'intégrité (SHA-256) |
+| `GET` | `/documents/{id}/verify` | SUBMITTER, VERIFIER, ADMIN | Consultation de la référence enregistrée (`REGISTERED`) |
 | `DELETE` | `/documents/{id}` | ADMIN | Suppression d'un document |
 
 **Authentification :** `Authorization: Bearer <token>` dans chaque requête protégée.
+
+L'intégration reste à compléter pour les sessions sécurisées et les autorisations par rôle et par document, la protection et la vérification des PDF, la distribution des copies et leur révocation, les investigations, l'administration et l'audit. La consultation `/verify` et la suppression de documents restent désactivées dans le frontend en attente des contrôles d'autorisation. [Intégration backend et WildFly](frontend/BACKEND_INTEGRATION.md)
 
 ---
 
@@ -137,3 +163,4 @@ Le workflow GitHub Actions (`.github/workflows/ci.yml`) enchaîne :
 - [Cahier des charges](docs/cahier_des_charges.pdf)
 - [Recueil des besoins](docs/recueil_des_besoins.pdf)
 - [Cahier conceptuel](docs/cahier_conceptuel.pdf)
+- [Guide du frontend](frontend/README.md)

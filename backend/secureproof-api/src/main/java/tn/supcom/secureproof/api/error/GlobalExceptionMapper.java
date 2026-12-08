@@ -29,7 +29,7 @@ import tn.supcom.secureproof.common.web.RequestMetadata;
 public class GlobalExceptionMapper implements ExceptionMapper<Throwable> {
 
     static final String PROBLEM_TYPE = "application/problem+json";
-    static final String BASE_URI = "https://secureproof.supcom.tn/errors/";
+    static final String BASE_URI = "https://secureproof.me/errors/";
     private static final System.Logger LOG = System.getLogger(GlobalExceptionMapper.class.getName());
 
     @Context UriInfo uriInfo;

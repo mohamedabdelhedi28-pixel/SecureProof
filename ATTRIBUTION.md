@@ -11,11 +11,11 @@
 
 1. **FOURATI Mahmoud**
    - Email : mahmoud.fourati@supcom.tn
-   - Rôle principal : Lead Dev Backend / Expert Crypto
+   - Rôle principal : Dev Frontend PWA / Expert SRE
 
 2. **ABDELHEDI Mohamed**
    - Email : abdelhedi.mohamed@supcom.tn
-   - Rôle principal : Dev Frontend PWA / Expert SRE
+   - Rôle principal : Lead Dev Backend / Expert Crypto
 
 3. **IBEN ROMDHANE Rayen**
    - Email : rayen.ibenromdhane@supcom.tn
@@ -57,7 +57,7 @@ L'utilisation de l'IA est limitée à l'assistance à la réflexion, à la relec
 | Sprint 3 — Backend investigation (phase 5) | Claude Sonnet 5.5 | 40% | Analyse d'un PDF suspect, classement confirmé / probable / non concluant (EF-17, SEC-NR-03), rapport PDF scellé (EF-T4, SEC-NR-02), historique, migration `004_analyses.sql`, restriction du fingerprint à l'analyste et à l'admin (SEC-AUTHZ-05). Vérifié par les tests unitaires et par des scénarios de bout en bout sur WildFly 42 + MySQL 8.4. |
 | Sprint 3 — Finalisation backend (phase 6) | Claude Sonnet 5.5 | 35% | Audit filtré (EF-19), tableau de bord par rôle (EF-20), chiffrement AES-256-GCM des PDF (SEC-DATA-03), refus des mots de passe courants (SEC-AUTH-04), alerte sur refus répétés (SEC-AUD-04), retrait du droit UPDATE sur les documents (SEC-INT-01), matrice des exigences. Vérifié par les tests unitaires et par des scénarios de bout en bout sur WildFly 42 + MySQL 8.4. |
 | Raccordement frontend / backend | Claude Sonnet 5.5 | 30% | Session par cookie HttpOnly et jeton CSRF, quatre rôles, retrait de l'inscription publique, statut protégé des documents. Vérifié dans un navigateur sur le backend réel. |
-| Développement Frontend | ChatGPT (GPT-6) | 60 % | Implémentation de l'interface, intégration API, tests navigateur locaux et documentation. |
+| Développement Frontend | ChatGPT (GPT-6) | 60 % | Implémentation de l'interface et raccordement frontend/backend. Authentification par cookie de session HttpOnly, protection CSRF, intégration des API métier, tests navigateur locaux et documentation. |
 
 ### 3.2. Prompts clés — Sprint 2
 

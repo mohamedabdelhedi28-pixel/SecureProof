@@ -27,6 +27,7 @@ export interface DocumentRecord {
   status: DocumentStatus
   originalHash: string
   protectedHash?: string
+  techniques?: string[]
   embeddedId?: string
 }
 

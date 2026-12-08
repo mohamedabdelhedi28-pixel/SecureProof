@@ -3,6 +3,7 @@ import type { DocumentRecord } from '../types/workspace'
 import { maxPdfBytes, validatePdf } from '../utils/pdf'
 import { ApiError, jsonObject } from './apiError'
 import { requestJson } from './apiClient'
+import { array, boolean, optional, string } from './contract'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const hash = /^[0-9a-f]{64}$/i
@@ -21,11 +22,15 @@ function parseDocument(value: unknown): DocumentDto {
   if (protectedSha256 !== undefined && (typeof protectedSha256 !== 'string' || !hash.test(protectedSha256))) {
     throw new ApiError('protocol')
   }
-  return { id, filename, sha256, sizeBytes, uploadedAt, protectedSha256 }
+  const protectedStatus = boolean(data.protected)
+  const techniques = optional(data.techniques, (value) => array(value, string))
+  if (protectedStatus !== !!protectedSha256 || protectedStatus !== !!techniques?.length) throw new ApiError('protocol')
+  return { id, filename, sha256, sizeBytes, uploadedAt, protected: protectedStatus, protectedSha256, techniques }
 }
 
-function toRecord({ id, filename, sha256, sizeBytes, uploadedAt, protectedSha256 }: DocumentDto): DocumentRecord {
-  return { id, name: filename, originalHash: sha256, size: sizeBytes, date: uploadedAt, status: protectedSha256 ? 'protected' : 'registered', protectedHash: protectedSha256 }
+function toRecord(dto: DocumentDto): DocumentRecord {
+  return { id: dto.id, name: dto.filename, originalHash: dto.sha256, size: dto.sizeBytes, date: dto.uploadedAt,
+    status: dto.protected ? 'protected' : 'registered', protectedHash: dto.protectedSha256, techniques: dto.techniques }
 }
 
 export async function listDocuments(signal: AbortSignal): Promise<DocumentRecord[]> {
@@ -64,5 +69,7 @@ export async function uploadDocument(file: File, signal: AbortSignal, onProgress
       ? ({ loaded }) => onProgress(Math.min(100, Math.floor(loaded / file.size * 100)))
       : undefined,
   })
-  return toRecord(parseDocument(data))
+  const uploaded = parseDocument(data)
+  if (!uploaded.protected) throw new ApiError('protocol')
+  return toRecord(uploaded)
 }

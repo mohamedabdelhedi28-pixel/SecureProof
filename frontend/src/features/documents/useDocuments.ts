@@ -5,7 +5,7 @@ import { getDocument, listDocuments } from '../../services/documentsApi'
 
 type Result<T> = { status: 'idle' | 'loading' } | { status: 'error'; error: ApiError } | { status: 'ready'; data: T }
 
-function useDocumentQuery<T>(key: string | null, load: (key: string, signal: AbortSignal) => Promise<T>) {
+export function useQuery<T>(key: string | null, load: (key: string, signal: AbortSignal) => Promise<T>) {
   const online = useOnline()
   const [attempt, setAttempt] = useState(0)
   const [snapshot, setSnapshot] = useState<{ key: string; attempt: number; result: Result<T> } | null>(null)
@@ -36,9 +36,9 @@ function loadList(_key: string, signal: AbortSignal) {
 }
 
 export function useDocuments(enabled: boolean) {
-  return useDocumentQuery(enabled ? 'documents' : null, loadList)
+  return useQuery(enabled ? 'documents' : null, loadList)
 }
 
 export function useDocument(id: string | undefined) {
-  return useDocumentQuery(id ?? null, getDocument)
+  return useQuery(id ?? null, getDocument)
 }

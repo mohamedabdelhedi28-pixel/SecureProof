@@ -1,5 +1,7 @@
 # SecureProof — Plan d’implémentation frontend
 
+Le §15 décrit le raccordement après la finalisation backend sur `origin/main`. Les §§1 à 14 conservent les décisions et vérifications des cinq phases frontend précédentes.
+
 Phase 1 · 7 décembre 2026 · Révision locale `707ce90` sur `main`
 
 ## 1. État du dépôt et périmètre
@@ -113,7 +115,7 @@ La figure 4.1 situe le navigateur à la frontière FC-01, devant le frontal HTTP
 | SEC-WEB-02/03 et SEC-WEB-05 à SEC-WEB-08 | CSP sans `unsafe-inline`, `frame-ancestors`, `nosniff`, rendu React échappé, Jakarta Validation et requêtes paramétrées côté serveur, analyse de dépendances en CI, service worker statique et `Cache-Control: no-store` côté API sur les réponses sensibles. | Base Workbox et `nosniff` sur le host statique. Le README annonce CSP et X-Frame-Options. Les CLI fournis définissent `private,no-cache` sur le frontend et `nosniff` sur le host statique. CSP, anti-framing et `no-store` restent à confirmer. La CI analyse les secrets. Le scan de dépendances reste à intégrer. |
 | SEC-RES-01 à SEC-RES-06 | 100 requêtes/min/IP, 5 imports/min/utilisateur, 2 traitements simultanés et 20 en attente, sauvegarde quotidienne avec restauration testée, RPO ≤ 24 h, RTO ≤ 4 h, santé des dépendances, p95 < 2 s hors PDF et erreurs serveur < 1 % sous charge de référence. Le client expose proprement 429/503 et applique une reprise explicite. | Limite applicative de taille et santé statique. Débit, file, sauvegarde, reprise et mesures de production restent à établir. |
 
-Le recueil §9 définit les IDs et les cibles. Les rôles à la conception sont distincts des annotations présentes dans le code. Les notes de la figure 4.1 et les mentions du README sur les contrôles déployés ne constituent pas des preuves de configuration active. [Recueil §§9–11](../docs/recueil_des_besoins.pdf) · [Argon2idHasher](../backend/secureproof-iam/src/main/java/tn/supcom/secureproof/iam/crypto/Argon2idHasher.java) · [InMemoryIdentityStore](../backend/secureproof-iam/src/main/java/tn/supcom/secureproof/iam/store/InMemoryIdentityStore.java) · [ChainedAuditService](../backend/secureproof-audit/src/main/java/tn/supcom/secureproof/audit/ChainedAuditService.java) · [EndpointSecurityArchitectureTest](../backend/secureproof-api/src/test/java/tn/supcom/secureproof/api/EndpointSecurityArchitectureTest.java) · [CLI Undertow](../deploy/default-host.cli)
+Le recueil §9 définit les IDs et les cibles. Les rôles à la conception sont distincts des annotations présentes dans le code. Les notes de la figure 4.1 et les mentions du README sur les contrôles déployés ne constituent pas des preuves de configuration active. `InMemoryIdentityStore` figure dans la révision `707ce90`. [Recueil §§9–11](../docs/recueil_des_besoins.pdf) · [Argon2idHasher](../backend/secureproof-iam/src/main/java/tn/supcom/secureproof/iam/crypto/Argon2idHasher.java) · [ChainedAuditService](../backend/secureproof-audit/src/main/java/tn/supcom/secureproof/audit/ChainedAuditService.java) · [EndpointSecurityArchitectureTest](../backend/secureproof-api/src/test/java/tn/supcom/secureproof/api/EndpointSecurityArchitectureTest.java) · [CLI Undertow](../deploy/default-host.cli)
 
 ## 6. Interfaces et parcours
 
@@ -407,3 +409,25 @@ Le frontend et l’atelier sont prêts pour une revue locale. La démonstration 
 | Tests et documentation | `tests/phase3.browser.mjs`, `tests/previewReview.mjs`, `README.md`, `BACKEND_INTEGRATION.md`, `IMPLEMENTATION_PLAN.md`, `SECURITY_TRACEABILITY.md` |
 
 **Périmètre et attribution.** ChatGPT (GPT-6) a réalisé la revue et les corrections frontend, écrit la suite de régression de l’atelier, adapté le test de session, exécuté les essais locaux et mis à jour les documents frontend. La confirmation d’autorisation d’usage de l’IA est consignée au §11. Les résultats de recette humaine et de validation WildFly restent à consigner par leurs auteurs. Les modifications sont locales sur `feature/frontend` et limitées à `frontend/`. [Fiche d’attribution](../ATTRIBUTION.md#3-déclaration-de-lusage-des-intelligences-artificielles-ia)
+
+## 15. Raccordement au backend finalisé
+
+La branche locale `feature/frontend-integration` part de `origin/main` à `d16b339` après récupération des références. Les six phases backend, l’intégration frontend historique `f371f9a`, le retrait de l’inscription publique, le passage au cookie dans `afee2dd` et le domaine dans `1b4405d` étaient présents au départ. Le code et les documents de cette phase sont dans `frontend/`.
+
+### Session et parcours reliés
+
+- `login`, `me` et `logout` utilisent le cookie du serveur. La restauration précède le routage. Le CSRF reste en mémoire et accompagne seulement les mutations authentifiées. Un 401 ordinaire déclenche une vérification de session. Le cas `reauthentication-required` conserve la vue et peut reprendre une seule fois l’action déjà confirmée, après saisie du mot de passe et validation de la même identité.
+- La déconnexion attend le statut serveur et présente l’échec s’il reste possible que la session soit active. Les changements de session annulent les appels et remontent les vues. Les onglets s’informent via `BroadcastChannel` sans échanger de jeton ni de données personnelles. Le verrouillage local après 15 minutes protège l’affichage. L’expiration serveur reste définie par son cookie et son plafond de 8 h.
+- `EMETTEUR`, `DESTINATAIRE`, `ANALYSTE` et `ADMIN` ont une politique commune aux menus et aux routes. Les nouvelles vues intégrées réutilisent les composants de l’interface existante. L’atelier reste indépendant et disponible en développement.
+- Les adaptateurs REST couvrent les documents protégés, les résultats et historiques de vérification, les distributions individuelles, les copies du destinataire, les investigations, les utilisateurs, le journal et les indicateurs. Les écrans indiquent les limitations des DTO et respectent le périmètre des métadonnées. [Inventaire de toutes les routes](BACKEND_INTEGRATION.md#inventaire-des-contrats)
+
+### Validation du 8 décembre 2026
+
+| Vérification | Résultat |
+| --- | --- |
+| Installation et build | `npm ci` propre sous Node.js 22.23.5, `typecheck` et `build` réussis. Aucun avis dans `npm audit`. |
+| Chrome et API interceptée | Développement et build. Sessions cookie, CSRF, renouvellement, déconnexion, course entre sessions et connexion récente. Les quatre rôles et toutes les familles d’opérations reliées sont exercés. Trois types de téléchargement PDF ont été vérifiés en lisant les octets reçus. |
+| Responsive et PWA | 34 vues d’atelier et cinq vues intégrées, chacune contrôlée à quatre largeurs. Manifest, cache statique, mise à jour différée pendant l’upload, affichage hors connexion et exclusion de l’atelier du build. |
+| Lecture publique | Les deux hôtes UI répondent au diagnostic de même origine. L’hôte API distinct n’a pas résolu depuis le poste. L’API locale n’était pas disponible. Les opérations authentifiées restent à tester avec des comptes autorisés. |
+
+Les preuves serveur et les corrections de déploiement sont suivies dans la [transmission WildFly](BACKEND_INTEGRATION.md). Les commandes reproductibles figurent dans le [guide frontend](README.md#build-et-tests). ChatGPT (GPT-6) a réalisé la revue des contrats et des écarts, implémenté le raccordement, adapté et exécuté les suites navigateur et actualisé les quatre documents frontend. Les entrées de la [fiche d’attribution de l’équipe](../ATTRIBUTION.md) sont préservées. La recette humaine de cette branche et l’évaluation de sa contribution restent à consigner par leurs auteurs.

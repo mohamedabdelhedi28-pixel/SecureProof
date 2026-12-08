@@ -17,6 +17,8 @@ const kindMessages: Record<Kind, string> = {
 }
 
 export class ApiError extends Error {
+  readonly retryAt?: number
+
   constructor(
     readonly kind: Kind,
     readonly status?: number,
@@ -25,6 +27,7 @@ export class ApiError extends Error {
   ) {
     super(kindMessages[kind])
     this.name = 'ApiError'
+    if (retryAfterSeconds) this.retryAt = Date.now() + retryAfterSeconds * 1000
   }
 }
 
@@ -60,19 +63,29 @@ export function normalizeApiError(error: unknown): ApiError {
   return new ApiError('http', status, problem, seconds)
 }
 
-export function apiErrorMessage(error: ApiError, context?: 'login' | 'register' | 'upload'): string {
+export function isReauthentication(error: ApiError) {
+  return error.status === 401 && error.problem?.type === 'https://secureproof.me/errors/reauthentication-required'
+}
+
+export function apiErrorMessage(error: ApiError, context?: 'login' | 'upload'): string {
   if (error.kind !== 'http') return error.message
   switch (error.status) {
     case 400: return context === 'upload' ? 'Le serveur a refusé le PDF. Vérifiez le fichier et sa taille.' : 'Le serveur a rejeté les données saisies.'
-    case 401: return context === 'login' ? 'Adresse e-mail ou mot de passe incorrect.' : 'Votre session a expiré. Reconnectez-vous.'
+    case 401: return context === 'login' ? 'Adresse e-mail ou mot de passe incorrect.'
+      : isReauthentication(error) ? 'Confirmez votre identité pour continuer.' : 'La session n’a pas pu être confirmée.'
     case 403: return 'Vous n’êtes pas autorisé à effectuer cette opération.'
     case 404: return 'La ressource demandée est indisponible.'
-    case 409: return context === 'register' ? 'Impossible de créer ce compte avec cette adresse.' : 'La demande entre en conflit avec l’état actuel de la ressource.'
+    case 409: return 'La demande entre en conflit avec l’état actuel de la ressource.'
+    case 410: return 'L’accès à cette copie a été révoqué.'
     case 413: return 'Le fichier dépasse la taille acceptée par le serveur.'
     case 415: return 'Le format envoyé n’est pas accepté par le serveur.'
+    case 422: return 'Le moteur a refusé ce PDF. Vérifiez sa structure, son contenu et le nombre de pages.'
     case 429: return error.retryAfterSeconds && error.retryAfterSeconds > 0
       ? 'Trop de demandes. Réessayez dans ' + error.retryAfterSeconds + ' s.'
       : 'Trop de demandes. Réessayez dans quelques instants.'
+    case 503: return error.retryAfterSeconds
+      ? 'Le moteur est indisponible. Réessayez dans ' + error.retryAfterSeconds + ' s.'
+      : 'Le service SecureProof est momentanément indisponible.'
     default: return error.status && error.status >= 500
       ? 'Le service SecureProof est momentanément indisponible.'
       : error.message

@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { servePwaFixture } from './pwaFixture.mjs'
 import { reviewPreview } from './previewReview.mjs'
+import { cookieFixture, emailFor, fileName, hash, ids, pdf, testPassword } from './cookieApiFixture.mjs'
 
 // API responses are intercepted in Chrome. The PWA option serves only the built frontend.
 const pwa = process.argv.includes('--pwa')
 const previewOnly = process.argv.includes('--preview')
 const production = pwa || process.argv.includes('--production')
 const fixture = pwa ? await servePwaFixture() : null
-const origin = fixture?.origin ?? (production ? 'http://127.0.0.1:4173' : 'http://127.0.0.1:5173')
+const origin = fixture?.origin ?? (production ? 'http://localhost:4173' : 'http://localhost:5173')
 const chromePath = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 const tempRoot = resolve(tmpdir())
 const profile = await mkdtemp(join(tempRoot, 'secureproof-phase3-'))
@@ -25,114 +26,12 @@ let socket
 const calls = new Map()
 let sequence = 0
 const failures = []
-const observed = { auth: 0, uploads: 0, api: 0 }
-const accountEmail = 'session-test@example.test'
-const testPassword = randomUUID()
-const fileName = 'Rapport é + & #.pdf'
-const pdf = '%PDF-1.7\n%%EOF\n'
-const documentDto = {
-  id: '9b24757d-1916-4393-a93d-3e92846a0974',
-  filename: fileName,
-  sha256: createHash('sha256').update(pdf).digest('hex'),
-  sizeBytes: Buffer.byteLength(pdf),
-  uploadedAt: '2026-12-07T10:15:30.123456789Z',
-}
-const responses = { auth: 'ok', role: 'SUBMITTER', ttl: 3600, list: 'ok', detail: 'ok', upload: 'ok' }
-let activeToken = ''
-let uploaded = false
-let delayedList
-let completeUpload
-
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
     const id = ++sequence
     calls.set(id, { resolve, reject })
     socket.send(JSON.stringify({ id, method, params }))
   })
-}
-
-function fixtureToken(role, ttl) {
-  const now = Math.floor(Date.now() / 1000)
-  const payload = Buffer.from(JSON.stringify({
-    sub: randomUUID(), email: accountEmail, role, iat: now - 5, exp: now + ttl, jti: randomUUID(),
-  }))
-  return 'v4.public.' + Buffer.concat([payload, Buffer.alloc(64)]).toString('base64url')
-}
-
-async function respond(requestId, responseCode, data, type = 'application/json', additionalHeaders = {}) {
-  return send('Fetch.fulfillRequest', {
-    requestId,
-    responseCode,
-    responseHeaders: Object.entries({ 'Content-Type': type, ...additionalHeaders }).map(([name, value]) => ({ name, value })),
-    body: Buffer.from(type === 'text/html' ? data : JSON.stringify(data)).toString('base64'),
-  })
-}
-
-function problem(requestId, code, headers) {
-  return respond(requestId, code, {
-    type: 'https://example.test/problem', title: 'Test',
-    status: code, detail: 'Détail privé du test', instance: '/example',
-  }, 'application/problem+json', headers)
-}
-
-async function stub({ request, requestId, networkId }) {
-  const url = new URL(request.url)
-  assert.equal(url.origin, origin, 'An API request must stay on the test origin')
-  observed.api += 1
-  const headers = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]))
-  assert.ok(!headers.cookie, 'No cookie should be sent to the API')
-  assert.ok(!url.pathname.endsWith('/verify'), 'Verification route must stay disconnected')
-  assert.ok(request.method !== 'DELETE', 'Deletion must stay disconnected')
-
-  if (url.pathname === '/api/auth/login' || url.pathname === '/api/auth/register') {
-    observed.auth += 1
-    assert.ok(request.method === 'POST' && !headers.authorization, 'Expected a public POST without a bearer header')
-    assert.equal(headers['content-type'], 'application/json')
-    const body = JSON.parse(request.postData ?? '{}')
-    assert.ok(body.email === accountEmail && body.password === testPassword &&
-      Object.keys(body).length === 2, 'Expected only the test e-mail and password')
-    const mode = responses.auth
-    if (mode === 'network') return send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' })
-    if (mode === 'redirect') return respond(requestId, 307, null, 'application/json', { Location: 'https://untrusted.invalid/credentials' })
-    if (mode === 'html') return respond(requestId, 200, '<!doctype html><title>Fallback</title>', 'text/html')
-    if (mode === 'invalid') return respond(requestId, 200, { token: 'invalid' })
-    if (typeof mode === 'number') return problem(requestId, mode, mode === 429 ? { 'Retry-After': '8' } : undefined)
-    activeToken = fixtureToken(responses.role, responses.ttl)
-    return respond(requestId, url.pathname.endsWith('/register') ? 201 : 200, { token: activeToken })
-  }
-
-  assert.ok(headers.authorization === 'Bearer ' + activeToken, 'Protected calls must use the current bearer header')
-  if (request.method === 'GET' && url.pathname === '/api/documents') {
-    const mode = responses.list
-    if (mode === 'delay') {
-      delayedList = () => respond(requestId, 200, [documentDto])
-      return
-    }
-    if (mode === 'invalid') return respond(requestId, 200, [{ id: documentDto.id, sha256: 'incomplete' }])
-    if (typeof mode === 'number') return problem(requestId, mode)
-    return respond(requestId, 200, uploaded ? [documentDto] : [])
-  }
-  if (request.method === 'GET' && url.pathname === '/api/documents/' + documentDto.id) {
-    if (typeof responses.detail === 'number') return problem(requestId, responses.detail)
-    return respond(requestId, 200, documentDto)
-  }
-  if (request.method === 'POST' && url.pathname === '/api/documents') {
-    observed.uploads += 1
-    assert.equal(headers['content-type'], 'application/octet-stream')
-    assert.equal(url.searchParams.get('filename'), fileName)
-    const entries = request.postDataEntries
-    const actual = request.postData ?? (entries?.length
-      ? Buffer.concat(entries.map(({ bytes }) => Buffer.from(bytes ?? '', 'base64'))).toString()
-      : (await send('Network.getRequestPostData', { requestId: networkId })).postData)
-    assert.ok(actual === pdf, 'Expected the raw PDF, without multipart or encoding')
-    if (responses.upload === 'hold') await new Promise((resolve) => { completeUpload = resolve })
-    await wait(150)
-    if (responses.upload === 'network') return send('Fetch.failRequest', { requestId, errorReason: 'ConnectionReset' })
-    if (typeof responses.upload === 'number') return problem(requestId, responses.upload)
-    uploaded = true
-    return respond(requestId, 201, documentDto)
-  }
-  assert.fail('Unexpected request from the integrated application')
 }
 
 async function evaluate(expression) {
@@ -169,12 +68,6 @@ async function go(route) {
   await evaluate('history.pushState(null,"",' + serialize(route) + ');window.dispatchEvent(new PopStateEvent("popstate"))')
 }
 
-async function fillAuth(register = false) {
-  await field('#email', accountEmail)
-  await field('#password', testPassword)
-  if (register) await field('#confirmation', testPassword)
-}
-
 async function selectPdf(signature = pdf, padding = 0) {
   const args = [signature, fileName, padding]
   await evaluate('(([content,name,size])=>{const transfer=new DataTransfer();transfer.items.add(new File([content,new Uint8Array(size)],name,{type:"application/pdf"}));' +
@@ -182,56 +75,342 @@ async function selectPdf(signature = pdf, padding = 0) {
     serialize(args) + ')')
 }
 
-async function signOut() {
-  await click('button[aria-label="Ouvrir mon compte"]')
-  await button('Se déconnecter')
-  await path('/connexion')
-}
 
-async function signIn(destination = '/documents') {
+const server = cookieFixture(origin, send)
+const stub = server.stub
+const callsTo = (path, method) => server.state.requests.filter((request) => request.path === path && request.method === method).length
+const downloads = join(profile, 'received')
+
+async function signIn(role = 'EMETTEUR', destination = role === 'EMETTEUR' ? '/documents' : '/tableau-de-bord') {
   await text('Connexion')
-  await fillAuth()
+  await field('#email', emailFor(role))
+  await field('#password', testPassword)
   await button('Se connecter')
   await path(destination)
 }
 
-async function clockOffset(millis) {
-  await evaluate('window.actualNow ??= Date.now; Date.now=()=>window.actualNow()+' + millis)
+async function requestLogout() {
+  await click('button[aria-label="Ouvrir mon compte"]')
+  await button('Se déconnecter')
 }
 
-async function checkSessionHardening() {
-  const markup = '<b data-secureproof-test>Texte de test</b>.pdf'
-  documentDto.filename = markup
-  responses.role = 'SUBMITTER'
+async function signOut() {
+  await requestLogout()
+  await path('/connexion')
+  await text('Se connecter')
+}
+
+async function getCookie() {
+  const result = await send('Network.getCookies', { urls: [origin] })
+  return result.cookies.find((cookie) => cookie.name === '__Host-sp_session')
+}
+
+async function checkDownload(label, count) {
+  const directory = join(downloads, String(count))
+  await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: directory })
+  await button(label)
+  await until(async () => {
+    const files = (await readdir(directory).catch(() => [])).filter((file) => file.endsWith('.pdf'))
+    if (files.length !== 1) return false
+    assert.equal(await readFile(join(directory, files[0]), 'utf8'), pdf)
+    return true
+  }, 'PDF downloaded from the fixture')
+}
+
+async function checkResponsive() {
+  const captureDirectory = process.env.SECUREPROOF_CAPTURE_DIR
+  for (const width of [1440, 768, 390, 320]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false })
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'),
+      'Workspace must fit at ' + width + ' px: ' + await evaluate('location.pathname'))
+    if (captureDirectory && (width === 1440 || width === 390)) {
+      const route = (await evaluate('location.pathname')).replace(/[^a-z0-9-]+/gi, '-').slice(1)
+      await mkdir(captureDirectory, { recursive: true })
+      const screenshot = await send('Page.captureScreenshot', { format: 'png' })
+      await writeFile(join(captureDirectory, 'integrated-' + width + '-' + route + '.png'), Buffer.from(screenshot.data, 'base64'))
+    }
+  }
+  await send('Emulation.clearDeviceMetricsOverride')
+}
+
+async function authRegression() {
+  server.state.meMode = 'delay'
+  await send('Page.navigate', { url: origin + '/documents/' + ids.document })
+  await until(() => !!server.state.releaseMe, 'session restoration started')
+  await path('/documents/' + ids.document)
+  assert.equal(callsTo('/documents/' + ids.document, 'GET'), 0)
+  assert.ok(await evaluate('!document.querySelector("#password")'))
+  server.state.meMode = 'ok'
+  server.state.releaseMe()
+  await path('/connexion')
+
+  for (const [mode, message] of [[401, 'Adresse e-mail ou mot de passe incorrect.'],
+    ['invalid', 'réponse inattendue'], ['redirect', 'Impossible de joindre']]) {
+    server.state.loginMode = mode
+    await field('#email', emailFor('EMETTEUR'))
+    await field('#password', testPassword)
+    await button('Se connecter')
+    await text(message)
+    assert.ok(await evaluate('!document.body.innerText.includes("Détail privé du test")'))
+  }
+  server.state.loginMode = 'ok'
+  await signIn('EMETTEUR', '/documents/' + ids.document)
+  await text(fileName)
+  const cookie = await getCookie()
+  assert.ok(cookie?.httpOnly && cookie.secure && cookie.sameSite === 'Strict' && cookie.path === '/')
+  assert.ok(await evaluate('!document.cookie && !localStorage.length && !sessionStorage.length'))
+  assert.deepEqual(await evaluate('indexedDB.databases()'), [])
+  assert.ok(await evaluate('!document.body.innerText.includes("UUID stéganographique")'))
+  await send('Page.reload')
+  await path('/documents/' + ids.document)
+  await text(fileName)
+  assert.equal(callsTo('/auth/login', 'POST'), 4)
+
+  server.state.rotate = randomUUID()
+  await go('/tableau-de-bord')
+  await text('Distributions actives')
+  await until(async () => (await getCookie())?.value === server.getCookie(), 'renewed cookie')
+  server.state.rotate = false
+  assert.notEqual(server.getCookie(), cookie.value)
+
+  server.state.logoutMode = 'network'
+  await requestLogout()
+  await text('Déconnexion non confirmée')
+  await path('/tableau-de-bord')
+  assert.ok(await getCookie())
+  server.state.logoutMode = 'ok'
+  await button('Réessayer la déconnexion')
+  await path('/connexion')
+  assert.equal(await getCookie(), undefined)
+
   await signIn()
+  const markup = '<b data-fixture-html>Exemple</b>.pdf'
+  server.state.filename = markup
+  await go('/documents/' + ids.document)
   await text(markup)
-  assert.ok(await evaluate('!document.querySelector("[data-secureproof-test]")'))
-  await clockOffset(14 * 60 * 1000)
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 })
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 })
-  await clockOffset(28 * 60 * 1000)
-  await evaluate('window.dispatchEvent(new Event("focus"))')
-  await text(markup)
-  await clockOffset(29 * 60 * 1000 + 2000)
-  await evaluate('window.dispatchEvent(new PointerEvent("pointerdown"));window.dispatchEvent(new Event("focus"))')
+  assert.ok(await evaluate('!document.querySelector("[data-fixture-html]")'))
+  await evaluate('window.fixtureNow=Date.now;Date.now=()=>window.fixtureNow()+16*60*1000;window.dispatchEvent(new PageTransitionEvent("pageshow"))')
   await path('/session-expiree')
   assert.ok(await evaluate('!document.body.innerText.includes(' + serialize(markup) + ')'))
-  await clockOffset(0)
-  documentDto.filename = fileName
-
-  responses.ttl = 12 * 60 * 60
+  await evaluate('Date.now=window.fixtureNow')
+  server.state.filename = fileName
   await go('/connexion')
-  await clockOffset(8 * 60 * 60 * 1000 - 120_000)
+  await signIn()
+  server.expire()
+  await go('/documents/' + ids.document)
+  await path('/session-expiree')
+  await go('/connexion')
+  console.log('Cookie flags, session restoration and renewal, 401, inactivity, failed and confirmed logout, and safe rendering passed.')
+}
+
+async function issuerRegression() {
   await signIn()
   await text(fileName)
-  await clockOffset(8 * 60 * 60 * 1000)
-  await evaluate('window.dispatchEvent(new Event("focus"))')
-  await path('/session-expiree')
-  await clockOffset(0)
-  responses.ttl = 3600
-  assert.ok(await evaluate('localStorage.length===0 && sessionStorage.length===0 && !document.cookie'))
-  assert.deepEqual(await evaluate('indexedDB.databases()'), [])
-  console.log('Literal HTML rendering, trusted activity, inactivity and absolute session limits, and empty private storage passed.')
+  await button('Protégés')
+  await text(fileName)
+  await go('/documents/importer')
+  await text('Fichier à importer')
+  await selectPdf('NOTPDF')
+  await text('signature')
+  await selectPdf()
+  await text('Contrôle local réussi')
+  const before = callsTo('/documents', 'POST')
+  await button('Téléverser le PDF')
+  await until(() => callsTo('/documents', 'POST') === before + 1, 'document upload')
+  await text('Import confirmé')
+  assert.equal(callsTo('/documents', 'POST'), before + 1)
+  await text('PDFSTEG')
+  await checkResponsive()
+  await checkDownload('Télécharger la version protégée', 1)
+
+  for (const [status, label] of [['INTACT', 'Intègre'], ['MODIFIED', 'Modifié'],
+    ['UNKNOWN_ID', 'Identifiant inconnu'], ['NOT_EXTRACTABLE', 'Non extractible']]) {
+    server.state.verificationStatus = status
+    await go('/verification?document=' + ids.document)
+    await text('Historique des vérifications')
+    await selectPdf()
+    await text('Contrôle local réussi')
+    await button('Vérifier le PDF')
+    await text('Résultat de la vérification')
+    await text(label)
+    if (status === 'UNKNOWN_ID') assert.ok(await evaluate('!document.body.innerText.includes("Document de référence ·")'))
+    await button('Vérifier un autre PDF')
+  }
+  for (const [code, message] of [[400, 'a refusé le PDF'], [403, 'pas autorisé'], [404, 'indisponible'], [409, 'conflit'],
+    [413, 'dépasse la taille'], [415, 'format envoyé'], [422, 'moteur a refusé'], [429, '8 s.'], [503, '8 s.']]) {
+    server.state.verificationMode = code
+    await go('/documents')
+    await path('/documents')
+    await go('/verification')
+    await text('PDF à vérifier')
+    await selectPdf()
+    await text('Contrôle local réussi')
+    await button('Vérifier le PDF')
+    await text(message)
+    if (code === 429 || code === 503) assert.ok(await evaluate('document.querySelector("button[type=submit]").disabled'))
+    assert.ok(await evaluate('!document.body.innerText.includes("Détail privé du test")'))
+  }
+  server.state.verificationMode = 'ok'
+
+  await go('/distributions/nouvelle?document=' + ids.document)
+  await text(emailFor('DESTINATAIRE'))
+  await click('input[type=checkbox]')
+  await button('Créer les copies')
+  await path('/distributions')
+  await text('Historique du document')
+  await go('/distributions/' + ids.distribution + '?document=' + ids.document)
+  await text('SHA-256 de la copie')
+  await checkResponsive()
+  assert.ok(await evaluate('!document.body.innerText.includes("fixture-fingerprint")'))
+  server.state.requireRecent = true
+  server.state.recent = false
+  await button('Révoquer l’accès')
+  await text('copies déjà téléchargées')
+  await click('dialog button.button-danger')
+  await text('Connexion récente requise')
+  await path('/distributions/' + ids.distribution)
+  await field('#reauth-password', testPassword)
+  await button('Confirmer et poursuivre')
+  await text('Accès révoqué')
+  assert.equal(callsTo('/distributions/' + ids.distribution + '/revoke', 'POST'), 2)
+  server.state.requireRecent = false
+
+  server.state.listMode = 'delay'
+  await go('/documents')
+  await until(() => !!server.state.releaseList, 'pending document list')
+  await signOut()
+  server.state.listMode = 'ok'
+  server.state.releaseList()
+  await signIn('DESTINATAIRE')
+  await text('Copies attribuées')
+  assert.ok(await evaluate('!document.body.innerText.includes(' + serialize(fileName) + ')'))
+  console.log('Document import, protected download, all verdicts, API errors, distribution creation, reauthentication and stale cancellation passed.')
+}
+
+async function recipientRegression() {
+  await go('/documents')
+  await path('/acces-refuse')
+  server.state.copiesRevoked = false
+  await go('/copies/' + ids.distribution)
+  await text('Télécharger ma copie')
+  await checkResponsive()
+  assert.ok(await evaluate('!document.body.innerText.includes("Fingerprint") && !document.body.innerText.includes("SHA-256")'))
+  await checkDownload('Télécharger ma copie', 2)
+  server.state.revokedOnDownload = true
+  await button('Télécharger ma copie')
+  await text('Cette copie ne peut plus être téléchargée.')
+  await signOut()
+}
+
+async function investigationRegression() {
+  await signIn('ANALYSTE')
+  await text('Attributions probables')
+  await go('/investigations/nouvelle')
+  await text('Fichier suspect')
+  await field('#analysis-document', ids.document)
+  await selectPdf()
+  await text('Contrôle local réussi')
+  await button('Lancer l’investigation')
+  await text('L’examen est partiel')
+  await text('60 bits concordants')
+  await checkResponsive()
+  await text('Probable')
+  await go('/investigations/' + ids.analysis + '/rapport')
+  await text('Télécharger le rapport PDF')
+  await checkDownload('Télécharger le rapport PDF', 3)
+  await go('/investigations')
+  await text(ids.analysis)
+  await signOut()
+}
+
+async function administrationRegression() {
+  await signIn('ADMIN')
+  await text('Comptes actifs')
+  await go('/administration/utilisateurs/' + ids.ADMIN)
+  await text('Vous ne pouvez pas modifier votre propre rôle')
+  await go('/administration/utilisateurs/nouveau')
+  await text('Créer un utilisateur')
+  await field('#account-email', 'other@example.test')
+  await field('#account-password', testPassword)
+  await button('Créer le compte')
+  await path('/administration/utilisateurs/' + ids.account)
+  await text('other@example.test')
+  server.state.requireRecent = true
+  server.state.recent = false
+  await field('#account-role', 'ANALYSTE', 'change')
+  await button('Changer le rôle')
+  await button('Confirmer')
+  await text('Connexion récente requise')
+  await field('#reauth-password', testPassword)
+  await button('Confirmer et poursuivre')
+  await text('Analyste de sécurité · Compte actif')
+  await button('Désactiver le compte')
+  await button('Confirmer')
+  await text('Compte désactivé')
+  await button('Activer le compte')
+  await button('Confirmer')
+  await text('Analyste de sécurité · Compte actif')
+  server.state.requireRecent = false
+  await go('/administration/audit')
+  await text('Vérifier la chaîne d’audit')
+  await field('#audit-type', 'DOCUMENT_UPLOAD', 'change')
+  await field('#audit-actor', ids.EMETTEUR)
+  await field('#audit-search', 'Import')
+  await button('Appliquer les filtres')
+  await until(() => server.state.requests.some((request) => request.path === '/admin/audit' &&
+    request.query.type === 'DOCUMENT_UPLOAD' && request.query.actor === ids.EMETTEUR && request.query.q === 'Import'), 'audit filters')
+  await button('Détail')
+  await text('Import de test')
+  await checkResponsive()
+  await button('Fermer le détail')
+  await click('button[aria-label="Page suivante"]')
+  await until(() => server.state.requests.some((request) => request.path === '/admin/audit' && request.query.offset === '20'), 'audit pagination')
+  await button('Vérifier la chaîne d’audit')
+  await text('Le serveur confirme l’intégrité de la chaîne.')
+  await go('/documents/' + ids.document)
+  await text('Supprimer le document')
+  await button('Supprimer le document')
+  await click('dialog button.button-danger')
+  await path('/documents')
+  assert.ok(server.state.deleted)
+  await signOut()
+  console.log('Recipient PDF and 410, investigation and PDF report, account creation and state changes, audit filter/pagination/HMAC, and admin deletion passed.')
+}
+
+async function checkClient() {
+  if (pwa) {
+    await send('Page.navigate', { url: origin + '/seed-test-caches' })
+    await until(() => evaluate('document.title === "Test local"'), 'cache test setup')
+    await evaluate('Promise.all([caches.open("workbox-precache-v2-"+location.origin+"/"),caches.open("unrelated-test-cache")])')
+    await send('Page.navigate', { url: origin + '/connexion' })
+    await checkPwa()
+  } else {
+    await authRegression()
+    await issuerRegression()
+    await recipientRegression()
+    await investigationRegression()
+    await administrationRegression()
+  }
+}
+
+async function checkPreview() {
+  const count = server.state.requests.length
+  await send('Page.navigate', { url: origin + '/atelier.html' })
+  if (production) {
+    await text('Page introuvable')
+    assert.ok(await evaluate('!document.querySelector(".preview-control")'))
+  } else {
+    await text('Données synthétiques')
+    for (const [role, expected] of [['DESTINATAIRE', 'Mes copies'], ['ANALYSTE', 'Investigations'], ['ADMIN', 'Journal d’audit'], ['EMETTEUR', 'Mes documents']]) {
+      await field('select[aria-label="Rôle de l’aperçu"]', role, 'change')
+      await text(expected)
+    }
+  }
+  // Production initialization may probe /me on a fresh SPA navigation.
+  assert.ok(server.state.requests.slice(count).every((request) => production && request.path === '/auth/me'))
+  assert.deepEqual(failures, [])
+  console.log(production ? 'Production preview entry excluded.' : 'Four-role development preview made no API requests.')
 }
 
 async function checkPwa() {
@@ -261,42 +440,41 @@ async function checkPwa() {
   await text('Fichier à importer')
   await selectPdf()
   await text('Contrôle local réussi')
-  responses.upload = 'hold'
+  server.state.uploadMode = 'hold'
   await button('Téléverser le PDF')
-  await until(() => !!completeUpload, 'upload pending')
+  await until(() => !!server.state.releaseUpload, 'upload pending')
   fixture.publishUpdate()
   await evaluate('navigator.serviceWorker.getRegistration().then(registration=>registration.update())')
   await text('Attendez la fin de l’opération en cours')
   assert.ok(await evaluate('Array.from(document.querySelectorAll("button")).some(button=>' +
     'button.textContent.trim()==="Recharger pour mettre à jour" && button.disabled)'))
   await path('/documents/importer')
-  completeUpload()
-  responses.upload = 'ok'
+  server.state.releaseUpload()
+  server.state.uploadMode = 'ok'
   await text('Import confirmé')
   await text('Une nouvelle version est prête')
   await button('Recharger pour mettre à jour')
-  await path('/connexion')
-  await text('Se connecter')
-  assert.ok(await evaluate('!document.body.innerText.includes(' + serialize(documentDto.sha256) + ')'))
+  await path('/documents/' + ids.document)
+  await text(fileName)
+  assert.ok(await evaluate('!document.cookie && localStorage.length === 0 && sessionStorage.length === 0'))
   const updated = (await evaluate('caches.keys()')).filter((name) => name.startsWith('secureproof-shell-'))
   assert.equal(updated.length, 1)
   assert.notEqual(updated[0], active[0])
   assert.deepEqual(await cachedPaths(updated[0]), fixture.cachedPaths)
 
-  await signIn('/documents/' + documentDto.id)
-  await text(fileName)
-  const uploadsBeforeOffline = observed.uploads
+  const uploadsBeforeOffline = callsTo('/documents', 'POST')
   fixture.setOnline(false)
   await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 })
   await text('Hors connexion.')
   await until(() => evaluate('!document.body.innerText.includes(' + serialize(fileName) + ')'), 'private view hidden')
   await send('Page.navigate', { url: origin + '/documents' })
   await text('Hors connexion.')
-  await path('/connexion')
-  assert.ok(await evaluate('document.querySelector("button[type=submit]").disabled'))
+  await path('/documents')
+  assert.ok(await evaluate('!document.body.innerText.includes(' + serialize(fileName) + ')'))
+  assert.ok(await evaluate('!document.querySelector("button[type=submit]")'))
   const apiNavigation = await send('Page.navigate', { url: origin + '/api' })
   assert.ok(apiNavigation.errorText, 'API navigation must not open the cached SPA')
-  assert.equal(observed.uploads, uploadsBeforeOffline)
+  assert.equal(callsTo('/documents', 'POST'), uploadsBeforeOffline)
   fixture.setOnline(true)
   await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
   console.log('Installable manifest, static-only cache, legacy cache cleanup, upload-safe updates and offline shell passed.')
@@ -338,193 +516,15 @@ async function connectDevTools() {
   await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/*' }, { urlPattern: 'https://untrusted.invalid/*' }] })
 }
 
-async function checkClient() {
-  if (fixture) {
-    await send('Page.navigate', { url: origin + '/seed-test-caches' })
-    await until(() => evaluate('document.title === "Test local"'), 'local cache test setup')
-    await evaluate('Promise.all([caches.open("workbox-precache-v2-"+location.origin+"/").then(cache=>' +
-      'cache.put("/api/documents", new Response("synthetic"))),caches.open("unrelated-test-cache")])')
-  }
-  await send('Page.navigate', { url: origin + '/documents/importer' })
-  await path('/connexion')
-  await text('Connexion')
-  if (!production) assert.ok(await evaluate(`import('/src/services/apiBase.ts').then(({ resolveApiBase: base }) =>
-    base(undefined, location.origin, true) === location.origin + '/api' &&
-    base('https://api.secureproof.me/api/', 'https://www.secureproof.me', false) === 'https://api.secureproof.me/api' &&
-    base('https://untrusted.invalid/api', location.origin, true) === null &&
-    base('//untrusted.invalid/api', location.origin, true) === null &&
-    base('http://api.secureproof.me/api', location.origin, true) === null &&
-    base('http://127.0.0.1:8080/api', location.origin, false) === null)`))
-  await fillAuth()
-  const authFailures = [
-    [401, 'Adresse e-mail ou mot de passe incorrect.'],
-    [400, 'Le serveur a rejeté les données saisies.'],
-    [429, 'Réessayez dans 8 s.'],
-    [503, 'momentanément indisponible.'],
-    ['network', 'Impossible de joindre le service SecureProof.'],
-    ['redirect', 'Impossible de joindre le service SecureProof.'],
-    ['html', 'Le serveur a envoyé une réponse inattendue.'],
-    ['invalid', 'Le serveur a envoyé une réponse inattendue.'],
-  ]
-  for (const [mode, expected] of authFailures) {
-    responses.auth = mode
-    const count = observed.auth
-    await button('Se connecter')
-    await until(() => observed.auth === count + 1, 'one authentication request')
-    await text(expected)
-    await until(() => evaluate('document.querySelector("form").getAttribute("aria-busy")==="false"'), 'authentication settled')
-    assert.ok(!(await evaluate('document.body.innerText.includes("Détail privé du test")')))
-  }
-  responses.auth = 'ok'
-  await button('Se connecter')
-  await path('/documents/importer')
-  await text('Fichier à importer')
-  await selectPdf('not a PDF')
-  await text('La signature du fichier ne correspond pas à un PDF.')
-  await selectPdf('%PDF-', 20 * 1024 * 1024 - 4)
-  await text('Le fichier dépasse la limite de 20 Mio.')
-  await selectPdf('%PDF-', 20 * 1024 * 1024 - 5)
-  await text('Contrôle local réussi')
-  assert.equal(observed.uploads, 0)
-  await selectPdf()
-  await text('Contrôle local réussi')
-  for (const [code, expected] of [[413, 'Le fichier dépasse la taille acceptée'], [415, 'Le format envoyé n’est pas accepté']]) {
-    responses.upload = code
-    await button('Téléverser le PDF')
-    await text(expected)
-  }
-  const before = observed.uploads
-  responses.upload = 'ok'
-  await evaluate('document.querySelector("form").requestSubmit();document.querySelector("form").requestSubmit()')
-  await path('/documents/' + documentDto.id)
-  await text('Import confirmé')
-  await text(documentDto.sha256)
-  await text(documentDto.id)
-  assert.equal(observed.uploads, before + 1)
-  await go('/documents')
-  await text('1 PDF')
-  await field('input[type=search]', 'rapport')
-  await text(fileName)
-  await go('/verification')
-  await text('La comparaison avec une référence et le verdict nécessitent le moteur de vérification.')
-  await go('/administration/audit')
-  await text('Accès refusé')
-
-  for (const code of [403, 404]) {
-    await go('/tableau-de-bord')
-    await text('Documents importés')
-    responses.detail = code
-    await go('/documents/' + documentDto.id)
-    await text('Ce document est introuvable ou votre accès n’est pas disponible.')
-  }
-  responses.detail = 'ok'
-  responses.list = 'invalid'
-  await go('/documents')
-  await text('Le serveur a envoyé une réponse inattendue.')
-  responses.list = 'ok'
-  await button('Réessayer')
-  await text(fileName)
-  await go('/documents/importer')
-  await text('Fichier à importer')
-  await selectPdf()
-  await text('Contrôle local réussi')
-  responses.upload = 'network'
-  await button('Téléverser le PDF')
-  await text('Import non confirmé')
-  assert.ok(await evaluate('document.querySelector("button[type=submit]").disabled'), 'Uncertain upload must not be retried automatically')
-  await go('/tableau-de-bord')
-  await text('Documents importés')
-  responses.list = 401
-  await go('/documents')
-  await path('/session-expiree')
-  await text('Session expirée')
-  assert.ok(!(await evaluate('document.body.innerText.includes(' + serialize(fileName) + ')')))
-  console.log('Bearer sign-in, normalized failures, document list/detail, PDF upload and duplicate protection passed.')
-
-  await go('/inscription')
-  await text('Confirmer le mot de passe')
-  await fillAuth(true)
-  responses.auth = 409
-  await button('Créer le compte')
-  await text('Impossible de créer ce compte avec cette adresse.')
-  responses.auth = 'ok'
-  responses.list = 'ok'
-  responses.ttl = 3
-  await button('Créer le compte')
-  await path('/documents')
-  await text(fileName)
-  await path('/session-expiree')
-  console.log('Registration conflict, successful registration and timed session expiry passed.')
-
-  responses.ttl = 3600
-  responses.role = 'ADMIN'
-  await go('/connexion')
-  await text('Connexion')
-  await fillAuth()
-  await button('Se connecter')
-  await path('/tableau-de-bord')
-  await text('Journal d’audit')
-  await go('/documents/' + documentDto.id)
-  await text('La suppression est désactivée')
-  responses.list = 'delay'
-  await go('/documents')
-  await until(() => !!delayedList, 'delayed document request')
-  await signOut()
-  try { await delayedList() } catch { /* Browser may already have canceled this request. */ }
-  assert.ok(!(await evaluate('document.body.innerText.includes(' + serialize(fileName) + ')')))
-
-  responses.role = 'VERIFIER'
-  responses.list = 'ok'
-  await evaluate('history.replaceState({usr:{returnPath:"//untrusted.invalid"},key:"default",idx:0},"","/connexion");' +
-    'window.dispatchEvent(new PopStateEvent("popstate"))')
-  await text('Connexion')
-  await fillAuth()
-  await button('Se connecter')
-  await path('/tableau-de-bord')
-  await text('Accès aux fiches autorisées')
-  await go('/documents')
-  await text('Accès refusé')
-  await go('/documents/' + documentDto.id)
-  await text(documentDto.sha256)
-  await signOut()
-  await send('Page.navigate', { url: origin + '/documents/' + documentDto.id })
-  await path('/connexion')
-  await signIn('/documents/' + documentDto.id)
-  await text(documentDto.sha256)
-  await signOut()
-  assert.ok(await evaluate('localStorage.length === 0 && sessionStorage.length === 0'))
-  console.log('Role restrictions, safe return navigation, logout and stale-response protection passed.')
-
-  await checkSessionHardening()
-  if (fixture) await checkPwa()
-
-  const beforePreview = observed.api
-  await send('Page.navigate', { url: origin + '/atelier.html' })
-  if (production) {
-    await text('Page introuvable')
-    assert.ok(await evaluate('!document.querySelector(".preview-control")'))
-    console.log('The production build did not provide the preview entry.')
-  } else {
-    await text('Données synthétiques')
-    await text('Rapport d’audit interne.pdf')
-    for (const [role, expected] of [['DESTINATAIRE', 'Mes copies'], ['ANALYSTE', 'Investigations'], ['ADMIN', 'Journal d’audit'], ['EMETTEUR', 'Mes documents']]) {
-      await field('select[aria-label="Rôle de l’aperçu"]', role, 'change')
-      await text(expected)
-    }
-    console.log('The standalone preview remained active for all four roles and made no API calls.')
-  }
-  assert.equal(observed.api, beforePreview)
-  assert.deepEqual(failures, [])
-}
-
 try {
   await connectDevTools()
   if (previewOnly) {
     await reviewPreview({ origin, send, evaluate, until, text, field, click, button })
-    assert.equal(observed.api, 0)
+    assert.equal(server.state.requests.length, 0)
     assert.deepEqual(failures, [])
   } else {
     await checkClient()
+    await checkPreview()
   }
 } finally {
   socket?.close()

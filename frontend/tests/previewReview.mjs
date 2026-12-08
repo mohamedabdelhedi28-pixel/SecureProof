@@ -44,7 +44,6 @@ const screens = {
   ],
   PUBLIC: [
     ['/connexion', 'Connexion'],
-    ['/inscription', 'Créer un compte'],
     ['/session-expiree', 'Session expirée'],
     ['/acces-refuse', 'Accès refusé'],
     ['/hors-ligne', 'Hors connexion'],

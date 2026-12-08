@@ -1,6 +1,4 @@
-import type { TargetRole } from './workspace'
-
-export type BackendRole = TargetRole
+import type { Role } from './workspace'
 
 export interface Credentials {
   email: string
@@ -10,14 +8,9 @@ export interface Credentials {
 export interface UserDto {
   id: string
   email: string
-  role: BackendRole
+  role: Role
   enabled: boolean
   createdAt: string
-}
-
-export interface SessionResponse {
-  user: UserDto
-  csrfToken: string
 }
 
 export interface DocumentDto {
@@ -26,7 +19,9 @@ export interface DocumentDto {
   sha256: string
   sizeBytes: number
   uploadedAt: string
+  protected: boolean
   protectedSha256?: string
+  techniques?: string[]
 }
 
 export interface CookieSession {

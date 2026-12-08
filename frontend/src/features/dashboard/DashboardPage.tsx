@@ -4,9 +4,10 @@ import { navigationFor } from '../../app/policy'
 import { useWorkspace } from '../../app/workspace'
 import { ApiFailure } from '../../components/feedback/ApiFailure'
 import { MetricGrid, type Metric } from '../../components/ui/MetricGrid'
-import { Card, LinkButton, Loading, PageHeading, Unavailable } from '../../components/ui/Primitives'
+import { Card, LinkButton, Loading, PageHeading } from '../../components/ui/Primitives'
+import { dashboard } from '../../services/businessApi'
 import type { Role, WorkspaceData } from '../../types/workspace'
-import { useDocuments } from '../documents/useDocuments'
+import { useQuery } from '../documents/useDocuments'
 
 const roleContent: Record<Role, { description: string; feature: string; detail: string }> = {
   EMETTEUR: {
@@ -31,7 +32,7 @@ const roleContent: Record<Role, { description: string; feature: string; detail: 
   },
 }
 
-function dashboardMetrics(role: Role, data: WorkspaceData | null, ownDocumentCount: number | null): Metric[] {
+function previewMetrics(role: Role, data: WorkspaceData | null): Metric[] {
   switch (role) {
     case 'EMETTEUR': return [
       { label: 'Documents importés', value: data?.documents.length ?? null, icon: Files },
@@ -49,7 +50,6 @@ function dashboardMetrics(role: Role, data: WorkspaceData | null, ownDocumentCou
       { label: 'Attributions non concluantes', value: data?.investigations.filter((row) => row.attribution === 'inconclusive').length ?? null, icon: ClipboardList, tone: 'slate' },
     ]
     case 'ADMIN': return [
-      ...(!data ? [{ label: 'Documents importés', value: ownDocumentCount, icon: Files }] : []),
       { label: 'Comptes actifs', value: data?.accounts.filter((row) => row.status === 'active').length ?? null, icon: Users },
       { label: 'Comptes désactivés', value: data?.accounts.filter((row) => row.status === 'inactive').length ?? null, icon: ShieldCheck, tone: 'slate' },
       { label: 'Événements d’audit', value: data?.audit.length ?? null, icon: ClipboardList, tone: 'emerald' },
@@ -57,12 +57,36 @@ function dashboardMetrics(role: Role, data: WorkspaceData | null, ownDocumentCou
   }
 }
 
+const metricLabels: Record<string, Omit<Metric, 'value'>> = {
+  documents: { label: 'Documents importés', icon: Files },
+  protectedDocuments: { label: 'Versions protégées', icon: ShieldCheck },
+  activeDistributions: { label: 'Distributions actives', icon: Send },
+  revokedDistributions: { label: 'Distributions révoquées', icon: Send },
+  downloads: { label: 'Téléchargements', icon: FolderDown },
+  copies: { label: 'Copies attribuées', icon: FolderDown },
+  activeCopies: { label: 'Accès disponibles', icon: ShieldCheck },
+  revokedCopies: { label: 'Accès révoqués', icon: Files },
+  analyses: { label: 'Investigations', icon: FileSearch },
+  confirmedAttributions: { label: 'Attributions confirmées', icon: FileCheck2 },
+  probableAttributions: { label: 'Attributions probables', icon: FileSearch },
+  inconclusiveAttributions: { label: 'Attributions non concluantes', icon: ClipboardList },
+  activeAccounts: { label: 'Comptes actifs', icon: Users },
+  disabledAccounts: { label: 'Comptes désactivés', icon: Users },
+  auditEvents: { label: 'Événements d’audit', icon: ClipboardList },
+  accessDeniedLast24h: { label: 'Accès refusés · 24 h', icon: ShieldCheck },
+  securityAlertsLast24h: { label: 'Alertes de sécurité · 24 h', icon: ShieldCheck },
+}
+
+const loadDashboard = (role: string, signal: AbortSignal) => dashboard(role as Role, signal)
+
 export default function DashboardPage() {
   const { identity, data, preview } = useWorkspace()
-  const { result, retry } = useDocuments(!preview && (identity?.role === 'ADMIN' || identity?.role === 'EMETTEUR'))
+  const { result, retry } = useQuery(preview ? null : identity?.role ?? null, loadDashboard)
   if (!identity) return null
   const content = roleContent[identity.role]
-  const metrics = dashboardMetrics(identity.role, data, result.status === 'ready' ? result.data.length : null)
+  const metrics: Metric[] = preview ? previewMetrics(identity.role, data) : result.status === 'ready'
+    ? Object.entries(metricLabels).flatMap(([key, definition]) => result.data[key] === undefined ? [] : [{ ...definition, value: result.data[key] }])
+    : []
   const links = navigationFor(identity.role, !!preview).filter((link) => link.to !== '/tableau-de-bord')
   const entry = links[0]
 
@@ -74,9 +98,8 @@ export default function DashboardPage() {
       <div><h2>{content.feature}</h2><p>{content.detail}</p></div>
       {entry && <LinkButton to={entry.to} icon={<ArrowRight size={16} aria-hidden="true" />}>{entry.label}</LinkButton>}
     </div>
-    {result.status === 'loading' && <Loading text="Chargement des documents…" />}
+    {result.status === 'loading' && <Loading text="Chargement des indicateurs…" />}
     {result.status === 'error' && <ApiFailure error={result.error} retry={retry} />}
-    {!preview && identity.role === 'ADMIN' && <Unavailable>Les indicateurs de comptes et d’audit nécessitent leurs services dédiés.</Unavailable>}
     {links.length > 0 && <Card title="Raccourcis" className="shortcuts-card">
       <ul className="shortcut-list">{links.map(({ to, label, icon: Icon }) => <li key={to}>
         <Link to={to}><span className="shortcut-icon"><Icon size={19} aria-hidden="true" /></span>{label}

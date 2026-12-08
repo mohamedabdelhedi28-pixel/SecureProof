@@ -1,12 +1,14 @@
 import { ArrowRight, Clock3, Eye, EyeOff, FlaskConical, LockKeyhole, MapPinOff } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useWorkspace } from '../../app/workspace'
 import { Button, ContentState, Field, LinkButton, Loading, Notice } from '../../components/ui/Primitives'
 import { beginOperation, useUpdateActivity } from '../../pwa/activity'
 import { useOnline } from '../../pwa/connectivity'
 import { authenticate } from '../../services/authApi'
-import { apiErrorMessage, normalizeApiError } from '../../services/apiError'
+import { announceSessionChange } from '../../services/sessionSync'
+import { apiErrorMessage, normalizeApiError, type ApiError } from '../../services/apiError'
+import { retryDelayed, useRetryDelay } from '../../services/useRetryDelay'
 import { useAuthStore } from '../../store/authStore'
 import type { Role } from '../../types/workspace'
 
@@ -20,7 +22,8 @@ export function AuthPage({ returnRoute }: { returnRoute: (role: Role, target: un
   const navigate = useNavigate()
   const request = useRef<AbortController | null>(null)
   const [visible, setVisible] = useState(false)
-  const [serverError, setServerError] = useState('')
+  const [serverError, setServerError] = useState<ApiError | null>(null)
+  const delayed = useRetryDelay(serverError)
   const [pending, setPending] = useState(false)
 
   useEffect(() => () => request.current?.abort(), [])
@@ -30,9 +33,9 @@ export function AuthPage({ returnRoute }: { returnRoute: (role: Role, target: un
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (request.current || (!canPreview && !navigator.onLine)) return
+    if (request.current || retryDelayed(serverError) || (!canPreview && !navigator.onLine)) return
     const fields = new FormData(event.currentTarget)
-    setServerError('')
+    setServerError(null)
     if (import.meta.env.DEV && preview) {
       preview.openWorkspace(undefined)
       navigate('/tableau-de-bord', { replace: true })
@@ -44,6 +47,8 @@ export function AuthPage({ returnRoute }: { returnRoute: (role: Role, target: un
     const controller = new AbortController()
     request.current = controller
     setPending(true)
+    const password = event.currentTarget.elements.namedItem('password')
+    if (password instanceof HTMLInputElement) password.value = ''
     try {
       const session = await authenticate({
         email: String(fields.get('email')).trim(),
@@ -51,10 +56,11 @@ export function AuthPage({ returnRoute }: { returnRoute: (role: Role, target: un
       }, controller.signal)
       if (controller.signal.aborted) return
       startSession(session)
+      announceSessionChange()
       const destination = returnRoute(session.user.role, returnPath)
       navigate(destination, { replace: true })
     } catch (cause) {
-      if (!controller.signal.aborted) setServerError(apiErrorMessage(normalizeApiError(cause), 'login'))
+      if (!controller.signal.aborted) setServerError(normalizeApiError(cause))
     } finally {
       finish()
       if (request.current === controller) request.current = null
@@ -67,8 +73,8 @@ export function AuthPage({ returnRoute }: { returnRoute: (role: Role, target: un
       <h1>Connexion</h1>
       <p>{"Accédez à votre espace de travail SecureProof."}</p>
     </div>
-    {canPreview && <Notice title="Apercu de developpement">{"Utilisez uniquement des identifiants fictifs. Les champs restent dans ce formulaire."}</Notice>}
-    {serverError && <Notice tone="error">{serverError}</Notice>}
+    {canPreview && <Notice title="Aperçu de développement">Utilisez uniquement des identifiants fictifs. Les champs restent dans ce formulaire.</Notice>}
+    {serverError && <Notice tone="error">{apiErrorMessage(serverError, 'login')}</Notice>}
     <form method="post" className="form-stack" onSubmit={(event) => void submit(event)} aria-busy={pending}>
       <Field label={"Adresse e-mail"} id="email">
         <input className="control" type="email" id="email" name="email" autoComplete="email" placeholder="nom@exemple.fr" readOnly={pending} required />
@@ -84,8 +90,8 @@ export function AuthPage({ returnRoute }: { returnRoute: (role: Role, target: un
         </div>
       </Field>
       <Button type="submit" className="auth-submit" icon={pending ? undefined : <ArrowRight size={17} aria-hidden="true" />}
-        disabled={pending || (!canPreview && (!online || updating))}>
-        {pending ? <Loading text="Connexion..." /> : canPreview ? "Ouvrir l'espace de demonstration" : 'Se connecter'}
+        disabled={pending || delayed || (!canPreview && (!online || updating))}>
+        {pending ? <Loading text="Connexion…" /> : canPreview ? 'Ouvrir l’espace de démonstration' : 'Se connecter'}
       </Button>
     </form>
     <p className="auth-switch">{"Votre compte est créé par l'administrateur de la plateforme."}</p>
@@ -102,8 +108,9 @@ export function AccessDeniedPage() {
 }
 
 export function SessionExpiredPage() {
+  const { state } = useLocation()
   return <ContentState topLevel icon={Clock3} title={"Session expirée"}
-    action={<LinkButton to="/connexion">Revenir à la connexion</LinkButton>}>
+    action={<Link className="button button-secondary" to="/connexion" state={state}>Revenir à la connexion</Link>}>
     {"Connectez-vous de nouveau pour accéder à votre espace de travail."}
   </ContentState>
 }

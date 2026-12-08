@@ -5,10 +5,13 @@ import { ApiFailure } from '../../components/feedback/ApiFailure'
 import { DocumentBadge, DetailLink, FileName, Identifier } from '../../components/ui/DocumentUI'
 import { DataTable, Pagination, SearchField, type Column } from '../../components/ui/DataTable'
 import { MetricGrid } from '../../components/ui/MetricGrid'
-import { Button, Card, ContentState, LinkButton, Loading, Notice, PageHeading, Skeleton, Unavailable } from '../../components/ui/Primitives'
+import { Button, Card, ContentState, Field, LinkButton, Loading, Notice, PageHeading, Skeleton } from '../../components/ui/Primitives'
 import { PdfSubmission } from '../../components/ui/PdfSubmission'
 import { useWorkspace } from '../../app/workspace'
 import { uploadDocument } from '../../services/documentsApi'
+import { deleteDocument, downloadProtected } from '../../services/businessApi'
+import { uuidPattern } from '../../services/contract'
+import { ConfirmedAction, PdfDownload } from '../live/Operations'
 import { formatDate, formatSize, searchText } from '../../utils/format'
 import type { DocumentRecord, DocumentStatus } from '../../types/workspace'
 import { useDocument, useDocuments } from './useDocuments'
@@ -26,6 +29,7 @@ function documentLink(id: string) { return '/documents/' + encodeURIComponent(id
 export function DocumentsPage() {
   const { data, identity, preview } = useWorkspace()
   const { result, retry } = useDocuments(!preview)
+  const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<(typeof statuses)[number]>('all')
   const [sort, setSort] = useState<Sort>({ key: 'date', direction: 'descending' })
@@ -68,14 +72,14 @@ export function DocumentsPage() {
       actions={<LinkButton to="/documents/importer" variant="primary" icon={<FilePlus2 size={18} aria-hidden="true" />}>Importer un PDF</LinkButton>} />
     <MetricGrid metrics={[
       { label: 'Documents importés', value: loaded?.length ?? null, icon: Files },
-      { label: 'Versions protégées', value: data ? documents.filter((row) => row.protectedHash).length : null, icon: ShieldCheck, tone: 'emerald' },
-      { label: 'Documents distribués', value: data ? documents.filter((row) => row.status === 'distributed').length : null, icon: Send, tone: 'slate' },
+      { label: 'Versions protégées', value: loaded ? documents.filter((row) => row.protectedHash).length : null, icon: ShieldCheck, tone: 'emerald' },
+      preview ? { label: 'Documents distribués', value: loaded ? documents.filter((row) => row.status === 'distributed').length : null, icon: Send, tone: 'slate' }
+        : { label: 'Documents sans protection', value: loaded ? documents.filter((row) => !row.protectedHash).length : null, icon: FileText, tone: 'slate' },
     ]} />
     <Card className="table-card">
       <div className="table-title"><h2>Bibliothèque</h2>{loaded && <span className="count-label">{documents.length} PDF</span>}</div>
       <div className="table-tabs" role="group" aria-label="Filtrer par statut">
-        {statuses.map((option) => <button className={'table-tab' + (status === option ? ' is-active' : '')} type="button" key={option}
-          disabled={!preview && (option === 'protected' || option === 'distributed')}
+        {statuses.filter((option) => preview || option !== 'distributed').map((option) => <button className={'table-tab' + (status === option ? ' is-active' : '')} type="button" key={option}
           aria-pressed={status === option} onClick={() => { setStatus(option); setPage(1) }}>
           {option === 'all' ? 'Tous les documents' : option === 'registered' ? 'Importés' : option === 'protected' ? 'Protégés' : 'Distribués'}
         </button>)}
@@ -105,11 +109,21 @@ export function DocumentsPage() {
         </ContentState>)}
       {loaded && <Pagination count={filtered.length} page={visiblePage} pageSize={pageSize} onChange={setPage} />}
     </Card>
+    {!preview && identity?.role === 'ADMIN' && <Card title="Ouvrir un document par son UUID">
+      <form method="post" className="form-stack" onSubmit={(event) => {
+        event.preventDefault()
+        const id = String(new FormData(event.currentTarget).get('document')).trim()
+        if (uuidPattern.test(id)) navigate(documentLink(id))
+      }}>
+        <Field label="UUID du document" id="admin-document-id">
+          <input id="admin-document-id" className="control" name="document" pattern={uuidPattern.source} required />
+        </Field>
+        <div><Button type="submit" variant="secondary">Ouvrir le document</Button></div>
+      </form>
+    </Card>}
     {identity?.role === 'EMETTEUR' && <div className="workspace-banner documents-banner">
       <div className="banner-icon"><ShieldCheck size={22} aria-hidden="true" /></div>
-      <div><h2>Une empreinte par version</h2><p>{preview
-        ? 'Retrouvez les empreintes SHA-256 d’origine et de la version protégée dans chaque fiche.'
-        : 'La fiche de chaque PDF contient son empreinte SHA-256 d’origine.'}</p></div>
+      <div><h2>Une empreinte par version</h2><p>Retrouvez les empreintes SHA-256 d’origine et de la version protégée dans chaque fiche.</p></div>
       <LinkButton to="/verification">Vérifier un PDF</LinkButton>
     </div>}
   </>
@@ -126,7 +140,7 @@ export function ImportDocumentPage() {
         const uploaded = await uploadDocument(file, signal, progress)
         if (!signal.aborted) navigate(documentLink(uploaded.id), { replace: true, state: { importedId: uploaded.id } })
       }}
-      guidance={<ul className="guidance-list"><li>Le dépôt accepte un fichier de 20 Mio maximum.</li><li>Le serveur contrôle la signature PDF et calcule le SHA-256 du fichier original.</li><li>Dans le parcours cible, l’import déclenche la création d’une version protégée avec un UUID intégré. Ce traitement est encore indisponible.</li></ul>} />
+      guidance={<ul className="guidance-list"><li>Le dépôt accepte un fichier de 20 Mio maximum.</li><li>Le serveur valide le PDF et calcule son empreinte SHA-256.</li><li>La protection stéganographique est appliquée automatiquement lors de l’import.</li></ul>} />
   </>
 }
 
@@ -138,6 +152,7 @@ export function DocumentDetailsPage() {
 function DocumentDetails({ id }: { id: string | undefined }) {
   const { data, identity, preview } = useWorkspace()
   const { state } = useLocation()
+  const navigate = useNavigate()
   const { result, retry } = useDocument(preview ? undefined : id)
   const parent = documentsParent
   const document = preview ? data?.documents.find((row) => row.id === id) : result.status === 'ready' ? result.data : undefined
@@ -154,13 +169,13 @@ function DocumentDetails({ id }: { id: string | undefined }) {
   </>
   return <>
     <PageHeading title={document.name || 'Document sans nom'} description={document.category} parents={[parent]}
-      actions={preview && identity?.role === 'EMETTEUR' && <>
+      actions={<>
         <LinkButton to={documentLink(document.id) + '/protection'} icon={<ShieldCheck size={17} aria-hidden="true" />}>Protection du document</LinkButton>
         {document.protectedHash && <LinkButton to={'/distributions/nouvelle?document=' + encodeURIComponent(document.id)}
           variant="primary" icon={<Send size={17} aria-hidden="true" />}>Préparer une distribution</LinkButton>}
       </>} />
     {!preview && (state as { importedId?: string } | null)?.importedId === document.id && <Notice tone="success" title="Import confirmé">
-      Le serveur a enregistré les métadonnées du PDF et son empreinte d’origine.
+      Le serveur a enregistré le PDF et créé sa version protégée.
     </Notice>}
     <div className="split-layout">
       <Card title="Empreintes SHA-256" description="Chaque empreinte correspond à une version du fichier.">
@@ -176,12 +191,19 @@ function DocumentDetails({ id }: { id: string | undefined }) {
           <div><dt>Date d’import</dt><dd>{formatDate(document.date)}</dd></div>
           <div><dt>Taille de l’original</dt><dd>{formatSize(document.size)}</dd></div>
           <Identifier label="UUID de l’enregistrement" value={document.id} />
-          <Identifier label="UUID stéganographique" value={document.embeddedId} />
+          {preview && <Identifier label="UUID stéganographique" value={document.embeddedId} />}
+          {document.techniques && <div><dt>Techniques de protection</dt><dd>{document.techniques.join(' · ')}</dd></div>}
         </dl>
       </Card>
     </div>
-    {!preview && identity?.role === 'ADMIN' && <Unavailable>
-      La suppression est désactivée jusqu’à validation de l’autorisation sur une instance de test isolée.
-    </Unavailable>}
+    {!preview && <Card title="Actions sur le document" className="form-stack">
+      <LinkButton to={'/verification?document=' + document.id}>Historique des vérifications</LinkButton>
+      {document.protectedHash && <PdfDownload label="Télécharger la version protégée" filename={document.name}
+        load={(signal) => downloadProtected(document.id, signal)} />}
+      {identity?.role === 'ADMIN' && <ConfirmedAction label="Supprimer le document" title="Supprimer ce document ?"
+        operation={async (signal) => { await deleteDocument(document.id, signal); navigate('/documents', { replace: true }) }}>
+        Le serveur supprime les fichiers et révoque les distributions. Cette action est définitive.
+      </ConfirmedAction>}
+    </Card>}
   </>
 }

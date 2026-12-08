@@ -3,7 +3,7 @@ import type { Role } from '../types/workspace'
 
 type Policy = {
   roles: readonly Role[]
-  currentRoles?: readonly Role[]
+  previewRoles?: readonly Role[]
   nav?: { label: string; to: string; icon: LucideIcon }
 }
 
@@ -13,20 +13,23 @@ export const policy = {
     nav: { label: 'Tableau de bord', to: '/tableau-de-bord', icon: LayoutDashboard },
   },
   documents: {
-    roles: ['EMETTEUR'],
-    currentRoles: ['ADMIN'],
+    roles: ['EMETTEUR', 'ADMIN'],
+    previewRoles: ['EMETTEUR'],
     nav: { label: 'Mes documents', to: '/documents', icon: Files },
   },
-  documentDetail: { roles: ['EMETTEUR'], currentRoles: ['ADMIN'] },
-  protection: { roles: ['EMETTEUR'] },
+  documentDetail: { roles: ['EMETTEUR', 'ADMIN'], previewRoles: ['EMETTEUR'] },
+  protection: { roles: ['EMETTEUR', 'ADMIN'], previewRoles: ['EMETTEUR'] },
   verification: {
-    roles: ['EMETTEUR'],
+    roles: ['EMETTEUR', 'ADMIN', 'ANALYSTE'],
+    previewRoles: ['EMETTEUR'],
     nav: { label: 'Vérification d’intégrité', to: '/verification', icon: FileCheck2 },
   },
   distributions: {
-    roles: ['EMETTEUR'],
+    roles: ['EMETTEUR', 'ADMIN', 'ANALYSTE'],
+    previewRoles: ['EMETTEUR'],
     nav: { label: 'Distributions', to: '/distributions', icon: Send },
   },
+  newDistribution: { roles: ['EMETTEUR', 'ADMIN'], previewRoles: ['EMETTEUR'] },
   copies: {
     roles: ['DESTINATAIRE'],
     nav: { label: 'Mes copies', to: '/copies', icon: FolderDown },
@@ -35,7 +38,7 @@ export const policy = {
     roles: ['ANALYSTE', 'ADMIN'],
     nav: { label: 'Investigations', to: '/investigations', icon: FileSearch },
   },
-  newInvestigation: { roles: ['ANALYSTE'] },
+  newInvestigation: { roles: ['ANALYSTE', 'ADMIN'], previewRoles: ['ANALYSTE'] },
   accounts: {
     roles: ['ADMIN'],
     nav: { label: 'Utilisateurs', to: '/administration/utilisateurs', icon: Users },
@@ -50,7 +53,7 @@ export type Permission = keyof typeof policy
 
 export function mayView(permission: Permission, role: Role, preview: boolean) {
   const rule: Policy = policy[permission]
-  return rule.roles.includes(role) || (!preview && !!rule.currentRoles?.includes(role))
+  return (preview ? rule.previewRoles ?? rule.roles : rule.roles).includes(role)
 }
 
 export function navigationFor(role: Role, preview: boolean) {

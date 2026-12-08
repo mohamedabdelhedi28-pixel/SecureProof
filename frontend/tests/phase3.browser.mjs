@@ -350,10 +350,10 @@ async function checkClient() {
   await text('Connexion')
   if (!production) assert.ok(await evaluate(`import('/src/services/apiBase.ts').then(({ resolveApiBase: base }) =>
     base(undefined, location.origin, true) === location.origin + '/api' &&
-    base('https://api.secureproof.tn/api/', 'https://www.secureproof.tn', false) === 'https://api.secureproof.tn/api' &&
+    base('https://api.secureproof.me/api/', 'https://www.secureproof.me', false) === 'https://api.secureproof.me/api' &&
     base('https://untrusted.invalid/api', location.origin, true) === null &&
     base('//untrusted.invalid/api', location.origin, true) === null &&
-    base('http://api.secureproof.tn/api', location.origin, true) === null &&
+    base('http://api.secureproof.me/api', location.origin, true) === null &&
     base('http://127.0.0.1:8080/api', location.origin, false) === null)`))
   await fillAuth()
   const authFailures = [

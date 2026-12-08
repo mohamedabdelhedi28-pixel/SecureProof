@@ -105,7 +105,7 @@ export function DocumentsPage() {
         </ContentState>)}
       {loaded && <Pagination count={filtered.length} page={visiblePage} pageSize={pageSize} onChange={setPage} />}
     </Card>
-    {(identity?.role === 'EMETTEUR' || identity?.role === 'SUBMITTER') && <div className="workspace-banner documents-banner">
+    {identity?.role === 'EMETTEUR' && <div className="workspace-banner documents-banner">
       <div className="banner-icon"><ShieldCheck size={22} aria-hidden="true" /></div>
       <div><h2>Une empreinte par version</h2><p>{preview
         ? 'Retrouvez les empreintes SHA-256 d’origine et de la version protégée dans chaque fiche.'
@@ -139,7 +139,7 @@ function DocumentDetails({ id }: { id: string | undefined }) {
   const { data, identity, preview } = useWorkspace()
   const { state } = useLocation()
   const { result, retry } = useDocument(preview ? undefined : id)
-  const parent = identity?.role === 'VERIFIER' ? { to: '/tableau-de-bord', label: 'Tableau de bord' } : documentsParent
+  const parent = documentsParent
   const document = preview ? data?.documents.find((row) => row.id === id) : result.status === 'ready' ? result.data : undefined
   if (result.status === 'loading') return <><PageHeading title="Détails du document" parents={[parent]} /><Skeleton /></>
   if (result.status === 'error' && result.error.status !== 403 && result.error.status !== 404) return <>

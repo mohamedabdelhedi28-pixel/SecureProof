@@ -1,4 +1,4 @@
-import axios from 'axios'
+import axios, { type AxiosProgressEvent } from 'axios'
 import { isOnline } from '../pwa/connectivity'
 import { useAuthStore } from '../store/authStore'
 import { resolveApiBase } from './apiBase'
@@ -29,6 +29,7 @@ interface RequestOptions {
   params?: Record<string, string>
   body?: unknown
   binary?: boolean
+  onUploadProgress?: (event: AxiosProgressEvent) => void
 }
 
 const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -59,6 +60,7 @@ export async function requestJson(options: RequestOptions): Promise<unknown> {
         'X-CSRF-Token': csrf,
       },
       timeout: options.binary ? 90_000 : undefined,
+      onUploadProgress: options.onUploadProgress,
     })
     if (options.status !== 204) {
       const contentType = response.headers['content-type']

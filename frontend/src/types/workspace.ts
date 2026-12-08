@@ -1,15 +1,13 @@
 export const targetRoles = ['EMETTEUR', 'DESTINATAIRE', 'ANALYSTE', 'ADMIN'] as const
 
 export type TargetRole = (typeof targetRoles)[number]
-export type Role = TargetRole | 'SUBMITTER' | 'VERIFIER'
+export type Role = TargetRole
 
 export const roleLabels: Record<Role, string> = {
   EMETTEUR: 'Émetteur',
   DESTINATAIRE: 'Destinataire',
   ANALYSTE: 'Analyste de sécurité',
   ADMIN: 'Administrateur',
-  SUBMITTER: 'Émetteur',
-  VERIFIER: 'Vérificateur',
 }
 
 export interface Identity {

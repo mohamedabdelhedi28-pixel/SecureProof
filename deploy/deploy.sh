@@ -21,6 +21,9 @@ echo "==> [1/4] Building backend (Java 25 / Jakarta EE 11)..."
 mvn -f "$PROJECT_ROOT/backend/pom.xml" clean package -q
 
 echo "==> [2/4] Building frontend PWA (Vite)..."
+# The interface (www) and the API are on two hosts: the API address is fixed at build time.
+API_HOST=$(grep '^api.aliases=' "$SCRIPT_DIR/api-${ENV}.properties" | cut -d'=' -f2 | tr -d '')
+export VITE_API_BASE_URL="https://${API_HOST}/api"
 npm --prefix "$PROJECT_ROOT/frontend" ci
 npm --prefix "$PROJECT_ROOT/frontend" run build
 

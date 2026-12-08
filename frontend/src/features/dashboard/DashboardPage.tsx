@@ -29,16 +29,6 @@ const roleContent: Record<Role, { description: string; feature: string; detail: 
     feature: 'Piloter les accès',
     detail: 'Retrouvez les comptes, leurs rôles et les événements liés aux opérations sensibles.',
   },
-  SUBMITTER: {
-    description: 'Accédez à vos documents et à leurs empreintes enregistrées.',
-    feature: 'Importer un PDF',
-    detail: 'La fiche du document présente son empreinte SHA-256 d’origine.',
-  },
-  VERIFIER: {
-    description: 'Consultez les fonctionnalités accessibles à votre rôle.',
-    feature: 'Accès aux fiches autorisées',
-    detail: 'Vous pouvez ouvrir un lien vers une fiche selon vos droits. Le service de vérification d’un PDF reste indisponible.',
-  },
 }
 
 function dashboardMetrics(role: Role, data: WorkspaceData | null, ownDocumentCount: number | null): Metric[] {
@@ -64,14 +54,12 @@ function dashboardMetrics(role: Role, data: WorkspaceData | null, ownDocumentCou
       { label: 'Comptes désactivés', value: data?.accounts.filter((row) => row.status === 'inactive').length ?? null, icon: ShieldCheck, tone: 'slate' },
       { label: 'Événements d’audit', value: data?.audit.length ?? null, icon: ClipboardList, tone: 'emerald' },
     ]
-    case 'SUBMITTER': return [{ label: 'Documents importés', value: ownDocumentCount, icon: Files }]
-    case 'VERIFIER': return []
   }
 }
 
 export default function DashboardPage() {
   const { identity, data, preview } = useWorkspace()
-  const { result, retry } = useDocuments(!preview && (identity?.role === 'ADMIN' || identity?.role === 'SUBMITTER'))
+  const { result, retry } = useDocuments(!preview && (identity?.role === 'ADMIN' || identity?.role === 'EMETTEUR'))
   if (!identity) return null
   const content = roleContent[identity.role]
   const metrics = dashboardMetrics(identity.role, data, result.status === 'ready' ? result.data.length : null)

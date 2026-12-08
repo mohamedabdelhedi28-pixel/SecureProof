@@ -41,7 +41,8 @@ export async function logout(csrfToken: string, signal: AbortSignal): Promise<vo
   await requestJson({
     path: '/auth/logout',
     method: 'POST',
-    status: 200,
+    status: 204,
+    body: {},
     csrfToken,
     signal,
   }).catch(() => {})

@@ -1,4 +1,6 @@
-export type BackendRole = 'ADMIN' | 'SUBMITTER' | 'VERIFIER'
+import type { TargetRole } from './workspace'
+
+export type BackendRole = TargetRole
 
 export interface Credentials {
   email: string
@@ -24,6 +26,7 @@ export interface DocumentDto {
   sha256: string
   sizeBytes: number
   uploadedAt: string
+  protectedSha256?: string
 }
 
 export interface CookieSession {

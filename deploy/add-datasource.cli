@@ -1,0 +1,35 @@
+# SecureProof — MySQL datasource for WildFly 42. Run once per server, BEFORE deploying the WAR
+# (the application refuses to start without java:jboss/datasources/SecureProofDS).
+#
+#   jboss-cli.sh --connect --file=deploy/add-datasource.cli --properties=deploy/db-dev.properties
+#
+# No credential in this file or in the properties: the datasource keeps the expressions
+# ${env.SECUREPROOF_DB_URL} / ${env.SECUREPROOF_DB_USER} / ${env.SECUREPROOF_DB_PASSWORD}
+# (operation parameters are not resolved by the CLI), which WildFly resolves from ITS OWN
+# environment when it opens connections. standalone.xml never contains the password.
+# Example values: see db-dev.properties / db-prod.properties.
+# Prerequisites (DBA): backend/db/schema.sql then backend/db/mysql-security.sql, and the
+# account secureproof_app created with the password exported in SECUREPROOF_DB_PASSWORD.
+
+if (outcome != success) of /deployment=mysql-connector-j.jar:read-resource
+    deploy ${db.driver.jar} --name=mysql-connector-j.jar
+end-if
+
+if (outcome != success) of /subsystem=datasources/data-source=SecureProofDS:read-resource
+    /subsystem=datasources/data-source=SecureProofDS:add( \
+        jndi-name=java:jboss/datasources/SecureProofDS, \
+        driver-name=mysql-connector-j.jar, \
+        connection-url="${env.SECUREPROOF_DB_URL}", \
+        user-name="${env.SECUREPROOF_DB_USER}", \
+        password="${env.SECUREPROOF_DB_PASSWORD}", \
+        min-pool-size=2, \
+        max-pool-size=20, \
+        validate-on-match=true, \
+        background-validation=false, \
+        valid-connection-checker-class-name=org.jboss.jca.adapters.jdbc.extensions.mysql.MySQLValidConnectionChecker, \
+        exception-sorter-class-name=org.jboss.jca.adapters.jdbc.extensions.mysql.MySQLExceptionSorter, \
+        transaction-isolation=TRANSACTION_READ_COMMITTED, \
+        enabled=true)
+else
+    echo ">>> Datasource SecureProofDS already exists. Skipping."
+end-if

@@ -9,7 +9,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class LoginThrottleTest {
 
     private final AtomicLong now = new AtomicLong(10_000_000);
-    private final LoginThrottle throttle = new LoginThrottle(now::get);
+    private final InMemoryLoginLockStore store = new InMemoryLoginLockStore();
+    private final LoginThrottle throttle = new LoginThrottle(store, now::get);
 
     @Test
     void fiveFailures_lockFor15Minutes() {
@@ -54,5 +55,21 @@ class LoginThrottleTest {
         now.addAndGet(LoginThrottle.ALERT_WINDOW_MS);
         for (int i = 0; i < 9; i++) assertFalse(throttle.recordGlobalFailureAndCheckAlert());
         assertTrue(throttle.recordGlobalFailureAndCheckAlert());
+    }
+
+    @Test
+    void lockSurvivesARestart_becauseItIsInTheStore() {
+        for (int i = 0; i < 5; i++) throttle.recordFailure("bob@x.tn");
+        LoginThrottle afterRestart = new LoginThrottle(store, now::get);
+        assertEquals(15 * 60, afterRestart.lockedForSeconds("bob@x.tn"));
+    }
+
+    @Test
+    void storeNeverSeesTheLoginInClear() {
+        for (int i = 0; i < 5; i++) throttle.recordFailure("bob@x.tn");
+        assertEquals(1, store.locks.size());
+        String key = store.locks.keySet().iterator().next();
+        assertFalse(key.contains("bob"));
+        assertEquals(64, key.length(), "SHA-256 hex");
     }
 }

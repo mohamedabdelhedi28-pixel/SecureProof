@@ -24,7 +24,7 @@ import tn.supcom.secureproof.iam.session.CurrentSession;
 import tn.supcom.secureproof.iam.session.LoginThrottle;
 import tn.supcom.secureproof.iam.session.SessionCookies;
 import tn.supcom.secureproof.iam.session.SessionRevocationList;
-import tn.supcom.secureproof.iam.store.InMemoryIdentityStore;
+import tn.supcom.secureproof.iam.store.IdentityStore;
 
 import java.util.Optional;
 
@@ -40,7 +40,7 @@ public class AuthResource {
 
     private static final System.Logger LOG = System.getLogger(AuthResource.class.getName());
 
-    @Inject InMemoryIdentityStore identityStore;
+    @Inject IdentityStore identityStore;
     @Inject PasetoV4Public paseto;
     @Inject LoginThrottle throttle;
     @Inject SessionRevocationList revocations;
@@ -54,7 +54,7 @@ public class AuthResource {
     @PermitAll
     public Response login(LoginRequest request) {
         Inputs.requireValid(validator, request);
-        String loginKey = InMemoryIdentityStore.normalizeEmail(request.email());
+        String loginKey = IdentityStore.normalizeEmail(request.email());
         AuditContext ctx = AuditContext.from(requestMetadata);
 
         long lockedFor = throttle.lockedForSeconds(loginKey);

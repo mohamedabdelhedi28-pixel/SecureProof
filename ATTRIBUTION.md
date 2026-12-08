@@ -51,6 +51,7 @@ L'utilisation de l'IA est limitée à l'assistance à la réflexion, à la relec
 | Sprint 2 — GlobalExceptionMapper | Claude Sonnet 4.6 | 30 % | Mise en forme RFC 9457, structure des champs Problem Details. Contenu vérifié contre le RFC 9457. |
 | Sprint 2 — DocumentResource | Claude Sonnet 4.6 | 25 % | Structure des endpoints REST, intégration OwnershipGuard, appels audit. Anti-IDOR vérifié contre OWASP API Security Top 10 (BOLA/IDOR). |
 | Sprint 3 — Backend sécurité (phase 1) | Claude Opus 5.5 (Claude Code) | 35 % | Module `secureproof-common`, session cookie HttpOnly + CSRF, refus par défaut (`AuthorizationFeature`), verrouillage S-01, rate limiting D-02, clés hors code, gestion des comptes admin, stockage privé PDF, correction IDOR `/verify`. Vérifié par 105 tests unitaires et 36 scénarios de bout en bout sur WildFly 42 (cahier conceptuel §4.6). |
+| Sprint 3 — Backend persistance (phase 2) | Claude Opus 5.5 (Claude Code) | _à compléter_ | Persistance JPA/MySQL (comptes, documents, audit, sessions révoquées, verrous de connexion), scripts SQL `backend/db` (schéma, droits minimaux, triggers append-only), datasource WildFly sans identifiant en clair (`deploy/add-datasource.cli`). Vérifié par 143 tests unitaires (dont tests JPA sur H2 avec le vrai schéma), 36 scénarios de bout en bout sur WildFly 42 + MySQL 8.4, 13 contrôles de survie au redémarrage et 13 contrôles de droits MySQL. |
 | Développement Frontend | Non utilisé | 0 % | — |
 | Moteur de Dissimulation | Non utilisé | 0 % | — |
 

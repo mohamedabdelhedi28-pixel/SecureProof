@@ -15,8 +15,6 @@ import tn.supcom.secureproof.audit.ChainedAuditService;
 import tn.supcom.secureproof.common.web.RequestMetadata;
 import tn.supcom.secureproof.iam.model.Roles;
 
-import java.util.List;
-
 /** Read-only access to the audit log for administrators (cahier des charges §2.1). */
 @Path("/admin/audit")
 @RequestScoped
@@ -35,10 +33,8 @@ public class AdminAuditResource {
                            @QueryParam("offset") @DefaultValue("0") int offset) {
         int size = Math.clamp(limit, 1, MAX_PAGE);
         int skip = Math.max(0, offset);
-        List<AuditEntry> all = audit.getLog();
         JsonArrayBuilder arr = Json.createArrayBuilder();
-        for (int i = all.size() - 1 - skip, n = 0; i >= 0 && n < size; i--, n++) {
-            AuditEntry e = all.get(i);
+        for (AuditEntry e : audit.latest(size, skip)) {
             arr.add(Json.createObjectBuilder()
                     .add("sequence", e.sequenceNumber())
                     .add("type", e.eventType().name())
@@ -51,7 +47,7 @@ public class AdminAuditResource {
                     .add("hmac", e.hmac()));
         }
         return Json.createObjectBuilder()
-                .add("total", all.size())
+                .add("total", audit.count())
                 .add("entries", arr)
                 .build();
     }

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<persistence xmlns="https://jakarta.ee/xml/ns/persistence"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence https://jakarta.ee/xml/ns/persistence/persistence_3_2.xsd"
+             version="3.2">
+
+    <!--
+      Single persistence unit. The datasource is defined in WildFly (deploy/add-datasource.cli),
+      so no URL, user or password ever appears in the application.
+    -->
+    <persistence-unit name="secureproof" transaction-type="JTA">
+        <jta-data-source>java:jboss/datasources/SecureProofDS</jta-data-source>
+
+        <!-- Explicit list: nothing else on the classpath becomes an entity by accident. -->
+        <class>tn.supcom.secureproof.iam.store.UserEntity</class>
+        <class>tn.supcom.secureproof.iam.session.RevokedSessionEntity</class>
+        <class>tn.supcom.secureproof.iam.session.LoginLockEntity</class>
+        <class>tn.supcom.secureproof.audit.AuditEntryEntity</class>
+        <class>tn.supcom.secureproof.api.store.DocumentEntity</class>
+        <exclude-unlisted-classes>true</exclude-unlisted-classes>
+
+        <properties>
+            <!-- The schema is owned by the DBA scripts (backend/db). The application account
+                 has no DDL rights: Hibernate only checks that tables match the entities and
+                 refuses to start otherwise. -->
+            <property name="jakarta.persistence.schema-generation.database.action" value="none"/>
+            <property name="hibernate.hbm2ddl.auto" value="validate"/>
+
+            <!-- Instants stored as UTC DATETIME(6), whatever the server time zone. -->
+            <property name="hibernate.jdbc.time_zone" value="UTC"/>
+            <property name="hibernate.type.preferred_instant_jdbc_type" value="TIMESTAMP"/>
+
+            <!-- Never log SQL with bound values (hashes, emails) in production. -->
+            <property name="hibernate.show_sql" value="false"/>
+        </properties>
+    </persistence-unit>
+</persistence>

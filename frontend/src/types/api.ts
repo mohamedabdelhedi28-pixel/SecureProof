@@ -1,5 +1,3 @@
-import type { Identity } from './workspace'
-
 export type BackendRole = 'ADMIN' | 'SUBMITTER' | 'VERIFIER'
 
 export interface Credentials {
@@ -7,8 +5,17 @@ export interface Credentials {
   password: string
 }
 
-export interface TokenResponse {
-  token: string
+export interface UserDto {
+  id: string
+  email: string
+  role: BackendRole
+  enabled: boolean
+  createdAt: string
+}
+
+export interface SessionResponse {
+  user: UserDto
+  csrfToken: string
 }
 
 export interface DocumentDto {
@@ -19,10 +26,7 @@ export interface DocumentDto {
   uploadedAt: string
 }
 
-export interface BearerSession {
-  token: string
-  identity: Identity & { role: BackendRole }
-  issuedAt: number
-  expiresAt: number
-  id: string
+export interface CookieSession {
+  user: UserDto
+  csrfToken: string
 }

@@ -1,36 +1,18 @@
-import type { BearerSession, Credentials, TokenResponse } from '../types/api'
+import type { CookieSession, Credentials, SessionResponse } from '../types/api'
 import { ApiError, jsonObject } from './apiError'
 import { requestJson } from './apiClient'
 
-function readToken(response: TokenResponse): BearerSession {
-  const match = /^v4\.public\.([A-Za-z0-9_-]+)$/.exec(response.token)
-  if (!match) throw new ApiError('protocol')
-
-  let claims: Record<string, unknown> | null
-  try {
-    // The last 64 bytes are the Ed25519 signature. The frontend reads only the claims for UX.
-    const decoded = atob(match[1].replace(/-/g, '+').replace(/_/g, '/'))
-    if (decoded.length <= 64) throw new Error()
-    const payload = Uint8Array.from(decoded.slice(0, -64), (character) => character.charCodeAt(0))
-    claims = jsonObject(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload)))
-  } catch {
+function parseSession(data: unknown): CookieSession {
+  const response = jsonObject(data) as Partial<SessionResponse>
+  if (!response?.csrfToken || typeof response.csrfToken !== 'string') throw new ApiError('protocol')
+  const user = response.user
+  if (!user || typeof user.id !== 'string' || typeof user.email !== 'string' || typeof user.role !== 'string') {
     throw new ApiError('protocol')
   }
-
-  if (!claims) throw new ApiError('protocol')
-  const { role, sub, email, iat, exp, jti } = claims
-  if ((role !== 'ADMIN' && role !== 'SUBMITTER' && role !== 'VERIFIER') ||
-    typeof sub !== 'string' || !sub.trim() || typeof email !== 'string' || !email.trim() ||
-    typeof jti !== 'string' || !jti.trim() || typeof iat !== 'number' || !Number.isInteger(iat) ||
-    !Number.isSafeInteger(iat * 1000) || iat < 0 ||
-    typeof exp !== 'number' || !Number.isSafeInteger(exp * 1000) || !Number.isInteger(exp) ||
-    exp <= iat || exp * 1000 <= Date.now()) {
-    throw new ApiError('protocol')
-  }
-  return { token: response.token, issuedAt: iat * 1000, expiresAt: exp * 1000, id: jti, identity: { role, email, name: email } }
+  return { user, csrfToken: response.csrfToken }
 }
 
-export async function authenticate(credentials: Credentials, signal: AbortSignal): Promise<BearerSession> {
+export async function authenticate(credentials: Credentials, signal: AbortSignal): Promise<CookieSession> {
   const data = await requestJson({
     path: '/auth/login',
     method: 'POST',
@@ -38,7 +20,29 @@ export async function authenticate(credentials: Credentials, signal: AbortSignal
     body: credentials,
     signal,
   })
-  const response = jsonObject(data)
-  if (typeof response?.token !== 'string') throw new ApiError('protocol')
-  return readToken({ token: response.token })
+  return parseSession(data)
+}
+
+export async function restoreSession(signal: AbortSignal): Promise<CookieSession | null> {
+  try {
+    const data = await requestJson({
+      path: '/auth/me',
+      method: 'GET',
+      status: 200,
+      signal,
+    })
+    return parseSession(data)
+  } catch {
+    return null
+  }
+}
+
+export async function logout(csrfToken: string, signal: AbortSignal): Promise<void> {
+  await requestJson({
+    path: '/auth/logout',
+    method: 'POST',
+    status: 200,
+    csrfToken,
+    signal,
+  }).catch(() => {})
 }

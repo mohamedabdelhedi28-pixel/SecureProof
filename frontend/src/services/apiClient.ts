@@ -1,28 +1,42 @@
-import axios, { type AxiosProgressEvent } from 'axios'
+import axios from 'axios'
 import { isOnline } from '../pwa/connectivity'
 import { useAuthStore } from '../store/authStore'
 import { resolveApiBase } from './apiBase'
 import { ApiError, normalizeApiError } from './apiError'
 
-type ApiPath = '/auth/login' | '/auth/register' | '/documents' | `/documents/${string}`
+type ApiPath =
+  | '/auth/login'
+  | '/auth/me'
+  | '/auth/logout'
+  | '/documents'
+  | `/documents/${string}`
+  | '/verifications'
+  | `/verifications/${string}`
+  | `/distributions/${string}`
+  | '/distributions'
+  | `/admin/users`
+  | `/admin/users/${string}`
+  | '/admin/audit'
+  | '/admin/audit/verify'
+  | '/recipients'
 
 interface RequestOptions {
   path: ApiPath
-  method: 'GET' | 'POST'
-  status: 200 | 201
-  authenticated?: boolean
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  status: 200 | 201 | 204
   signal: AbortSignal
+  csrfToken?: string
   params?: Record<string, string>
   body?: unknown
   binary?: boolean
-  onUploadProgress?: (event: AxiosProgressEvent) => void
 }
 
+const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const apiBase = resolveApiBase(import.meta.env.VITE_API_BASE_URL, window.location.origin, import.meta.env.DEV)
 const client = axios.create({
   adapter: 'fetch',
   timeout: 15_000,
-  withCredentials: false,
+  withCredentials: true,
   fetchOptions: { redirect: 'error', cache: 'no-store' },
   headers: { Accept: 'application/json, application/problem+json' },
 })
@@ -31,46 +45,32 @@ export async function requestJson(options: RequestOptions): Promise<unknown> {
   if (!apiBase) throw new ApiError('configuration')
   if (!isOnline()) throw new ApiError('network')
 
-  const auth = useAuthStore.getState()
-  const session = options.authenticated ? auth.session : null
-  if (options.authenticated && !session) throw new ApiError('canceled')
-  if (session && !auth.checkSession(session.id)) throw new ApiError('canceled')
+  const csrf = options.csrfToken ?? (STATE_CHANGING.has(options.method) ? useAuthStore.getState().session?.csrfToken : undefined)
 
-  const sources = session ? [options.signal, session.controller.signal] : []
-  const controller = session ? new AbortController() : null
-  const signal = controller?.signal ?? options.signal
-  const cancel = () => controller?.abort()
-  for (const source of sources) {
-    if (source.aborted) cancel()
-    else source.addEventListener('abort', cancel, { once: true })
-  }
   try {
     const response = await client.request<unknown>({
       url: apiBase + options.path,
       method: options.method,
-      signal,
+      signal: options.signal,
       params: options.params,
       data: options.body,
       headers: {
         'Content-Type': options.binary ? 'application/octet-stream' : options.body ? 'application/json' : undefined,
-        Authorization: session ? 'Bearer ' + session.token : undefined,
+        'X-CSRF-Token': csrf,
       },
       timeout: options.binary ? 90_000 : undefined,
-      onUploadProgress: options.onUploadProgress,
     })
-    if (signal.aborted) throw new ApiError('canceled')
-    if (session && !auth.checkSession(session.id)) throw new ApiError('canceled')
-    const contentType = response.headers['content-type']
-    if (response.status !== options.status ||
-      typeof contentType !== 'string' || contentType.toLowerCase().split(';')[0].trim() !== 'application/json') {
-      throw new ApiError('protocol')
+    if (options.status !== 204) {
+      const contentType = response.headers['content-type']
+      if (response.status !== options.status ||
+        typeof contentType !== 'string' || contentType.toLowerCase().split(';')[0].trim() !== 'application/json') {
+        throw new ApiError('protocol')
+      }
     }
     return response.data
   } catch (cause) {
     const error = normalizeApiError(cause)
-    if (session && !signal.aborted && error.status === 401) auth.expireSession(session.id)
-    throw signal.aborted ? new ApiError('canceled') : error
-  } finally {
-    for (const source of sources) source.removeEventListener('abort', cancel)
+    if (!options.signal.aborted && error.status === 401) useAuthStore.getState().expireSession()
+    throw options.signal.aborted ? new ApiError('canceled') : error
   }
 }

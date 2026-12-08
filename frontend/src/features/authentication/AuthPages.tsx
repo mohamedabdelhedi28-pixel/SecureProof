@@ -50,8 +50,8 @@ export function AuthPage({ returnRoute }: { returnRoute: (role: Role, target: un
         password: String(fields.get('password')),
       }, controller.signal)
       if (controller.signal.aborted) return
-      const destination = returnRoute(session.identity.role, returnPath)
       startSession(session)
+      const destination = returnRoute(session.user.role, returnPath)
       navigate(destination, { replace: true })
     } catch (cause) {
       if (!controller.signal.aborted) setServerError(apiErrorMessage(normalizeApiError(cause), 'login'))

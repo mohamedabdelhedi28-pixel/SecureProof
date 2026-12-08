@@ -18,24 +18,31 @@ public final class Argon2idHasher {
     private static final int PARALLELISM = 1;
     private static final int SALT_LEN = 32;
     private static final int HASH_LEN = 32;
+    private static final SecureRandom RNG = new SecureRandom();
 
     private Argon2idHasher() {}
 
     public static String hash(char[] password) {
         byte[] salt = new byte[SALT_LEN];
-        new SecureRandom().nextBytes(salt);
+        RNG.nextBytes(salt);
         byte[] hash = compute(password, salt);
         Base64.Encoder enc = Base64.getEncoder();
         return enc.encodeToString(salt) + "$" + enc.encodeToString(hash);
     }
 
+    /** Returns false (never throws) on a malformed stored value. */
     public static boolean verify(char[] password, String stored) {
+        if (password == null || stored == null) return false;
         String[] parts = stored.split("\\$", 2);
         if (parts.length != 2) return false;
-        byte[] salt = Base64.getDecoder().decode(parts[0]);
-        byte[] expected = Base64.getDecoder().decode(parts[1]);
-        byte[] computed = compute(password, salt);
-        return MessageDigest.isEqual(expected, computed);
+        try {
+            byte[] salt = Base64.getDecoder().decode(parts[0]);
+            byte[] expected = Base64.getDecoder().decode(parts[1]);
+            if (salt.length != SALT_LEN || expected.length != HASH_LEN) return false;
+            return MessageDigest.isEqual(expected, compute(password, salt));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private static byte[] compute(char[] password, byte[] salt) {

@@ -12,6 +12,7 @@ public record AuditEntry(
         AuditEventType eventType,
         String actor,
         String correlationId,
+        String sourceIp,
         Instant timestamp,
         String outcome,
         String detail,

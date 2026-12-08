@@ -17,6 +17,7 @@ Plateforme de protection et de traçabilité de documents PDF par stéganographi
 ```
 secureproof/
 ├── backend/                       (Maven multi-modules)
+│   ├── secureproof-common/        JAR — configuration, chargement des secrets, erreurs RFC 9457, rate limiting
 │   ├── secureproof-pdf-engine/    JAR — validation des fichiers PDF (magic bytes, taille)
 │   ├── secureproof-iam/           JAR — authentification PASETO v4.public + hachage Argon2id
 │   ├── secureproof-audit/         JAR — journal d'audit append-only avec chaînage HMAC-SHA256
@@ -31,22 +32,30 @@ secureproof/
 ## Choix de sécurité
 
 ### Authentification (secureproof-iam)
-- **PASETO v4.public** (Ed25519, natif Java 25) pour les jetons stateless — pas de JWT, pas d'algorithme `none`, pas de confusion RS/HS.
+- **Session par cookie** `__Host-sp_session` (HttpOnly, Secure, SameSite=Strict) contenant un jeton **PASETO v4.public** — le jeton n'est jamais accessible au JavaScript (S-02). Durée 30 min, renouvelée pendant l'activité, limite absolue 8 h.
+- **Anti-CSRF** (T-05) : jeton synchroniseur lié à la session (`X-CSRF-Token`) + contrôle de l'en-tête `Origin` sur toutes les requêtes modifiant l'état.
+- **Verrouillage** (S-01) : 5 échecs en 15 min verrouillent l'identifiant 15 min ; alerte d'audit après 10 échecs en 5 min.
+- **Déconnexion réelle** : le jeton est révoqué côté serveur ; un compte désactivé perd immédiatement ses sessions ; un changement de rôle s'applique à la requête suivante.
+- **Clés hors du code** (I-03) : graine Ed25519 et clé HMAC d'audit lues depuis la configuration (voir plus bas).
+- **PASETO v4.public** (Ed25519, natif Java 25) — pas de JWT, pas d'algorithme `none`, pas de confusion RS/HS.
 - **Pre-Authentication Encoding (PAE)** : lie l'en-tête `v4.public.` au payload avant signature — un jeton ne peut pas être réinterprété sous un autre type de PASETO.
 - **Argon2id** (m=12 288 Ko, t=3, p=1 — seuil OWASP minimum) pour le hachage des mots de passe côté serveur.
 - Comparaison de hash en temps constant via `MessageDigest.isEqual()`.
 - Réponse identique pour « email inconnu » et « mot de passe erroné » — prévention de l'énumération de comptes.
 
 ### Contrôle d'accès
-- `@RolesAllowed` / `@PermitAll` / `@DenyAll` obligatoires sur chaque endpoint (enforcement par test d'architecture `EndpointSecurityArchitectureTest.java`).
-- **`OwnershipGuard.requireOwner()`** : vérification côté serveur que l'utilisateur authentifié est bien propriétaire de la ressource demandée — protection anti-IDOR / anti-BOLA.
-- Rôles : `ADMIN`, `SUBMITTER`, `VERIFIER`.
+- **Refus par défaut** (E-01) : `AuthorizationFeature` applique `@RolesAllowed` / `@PermitAll` / `@DenyAll` sur chaque méthode et refuse toute méthode non annotée. (Sur WildFly, RESTEasy n'applique pas ces annotations aux ressources CDI sans configuration.) Le test d'architecture vérifie en plus que chaque endpoint est annoté et n'utilise que des rôles existants.
+- **`OwnershipGuard.requireOwnerOrAdmin()`** (I-01) : contrôle d'appartenance de chaque objet ; une ressource d'un autre utilisateur répond **404**, comme une ressource inexistante.
+- Rôles du cahier des charges : `ADMIN`, `EMETTEUR`, `DESTINATAIRE`, `ANALYSTE`. Pas d'inscription publique : l'administrateur crée les comptes.
+- Opérations sensibles (changement de rôle, désactivation) : connexion de moins de 10 min exigée.
+- **Limitation de débit** (D-02) : 100 requêtes/min/IP et 5 imports/min/utilisateur → `429` + `Retry-After`.
 
 ### Journal d'audit (secureproof-audit)
 - **Append-only** : `CopyOnWriteArrayList` protégé par `ReentrantLock` — aucune suppression possible sans rupture de chaîne.
 - **Chaînage HMAC-SHA256** : chaque entrée couvre ses propres champs + le HMAC de l'entrée précédente → insertion, modification ou suppression rompent la chaîne, détectée par `verifyChain()`.
 - **LogSanitizer** : neutralise les injections CRLF (`\r\n` → `[CRLF]`) et masque les valeurs sensibles (mots de passe, tokens, secrets) avant écriture dans le journal.
-- Clé HMAC générée aléatoirement au démarrage. **TODO** : dériver depuis Elytron Credential Store.
+- Chaque entrée contient compte, action, résultat, horodatage UTC, **IP et identifiant de requête** ; champs encodés avec leur longueur avant HMAC.
+- Clé HMAC lue depuis la configuration ; vérification quotidienne de la chaîne et ancrage de la tête dans un fichier indépendant (`AuditIntegrityJob`).
 
 ### Gestion des erreurs
 - `GlobalExceptionMapper` : unique point d'entrée pour toutes les exceptions JAX-RS.
@@ -54,8 +63,8 @@ secureproof/
 - Aucune stack trace, requête SQL, chemin interne ou indice d'énumération n'est renvoyé au client.
 
 ### Validation des fichiers PDF
-- Vérification des magic bytes `%PDF-` et limitation de taille à 20 Mio (module `secureproof-pdf-engine`).
-- Calcul SHA-256 du contenu à l'upload pour l'intégrité future.
+- Vérification des magic bytes `%PDF-` et limitation de taille à 20 Mio, lecture bornée (pas d'épuisement mémoire).
+- Calcul SHA-256 de l'original ; stockage privé sous un nom UUID aléatoire, hors racine web (I-02). Le nom fourni par l'utilisateur n'est qu'une métadonnée nettoyée.
 
 ### Infrastructure WildFly
 - TLS 1.3 strict, en-têtes CSP / HSTS / X-Frame-Options via scripts CLI Undertow.
@@ -106,22 +115,59 @@ Les scripts CLI WildFly (`deploy/default-host.cli`, `deploy/add-api.cli`) config
 
 ## API REST
 
-Base : `https://<host>/api`
+Base : `https://<host>/api` — toutes les erreurs sont au format `application/problem+json` (RFC 9457) avec un `requestId`.
 
 | Méthode | Chemin | Rôle requis | Description |
 |---|---|---|---|
-| `POST` | `/auth/register` | Public | Création de compte (rôle SUBMITTER par défaut) |
-| `POST` | `/auth/login` | Public | Authentification → jeton PASETO v4.public |
 | `GET` | `/health` | Public | Statut de l'application |
-| `POST` | `/documents?filename=…` | SUBMITTER, ADMIN | Upload PDF (corps `application/octet-stream`) |
-| `GET` | `/documents` | SUBMITTER, ADMIN | Liste des documents de l'utilisateur connecté |
-| `GET` | `/documents/{id}` | SUBMITTER, VERIFIER, ADMIN | Métadonnées d'un document |
-| `GET` | `/documents/{id}/verify` | SUBMITTER, VERIFIER, ADMIN | Vérification d'intégrité (SHA-256) |
-| `DELETE` | `/documents/{id}` | ADMIN | Suppression d'un document |
+| `POST` | `/auth/login` | Public | `{email, password}` → cookie de session + `{user, csrfToken}` |
+| `GET` | `/auth/me` | Connecté | `{user, csrfToken}` (restaurer la session après rechargement) |
+| `POST` | `/auth/logout` | Connecté | Révoque la session, efface le cookie |
+| `GET` | `/admin/users` | ADMIN | Liste des comptes |
+| `POST` | `/admin/users` | ADMIN | `{email, password (12-128), role}` → création |
+| `PATCH` | `/admin/users/{id}/role` | ADMIN | `{role}` — connexion récente exigée |
+| `PATCH` | `/admin/users/{id}/status` | ADMIN | `{enabled}` — connexion récente exigée |
+| `GET` | `/admin/audit?limit=&offset=` | ADMIN | Journal d'audit (récent d'abord) |
+| `GET` | `/admin/audit/verify` | ADMIN | Vérification de la chaîne HMAC |
+| `POST` | `/documents?filename=…` | EMETTEUR, ADMIN | Import PDF (corps `application/pdf`) |
+| `GET` | `/documents` | EMETTEUR, ADMIN | Documents de l'utilisateur connecté |
+| `GET` | `/documents/{id}` | EMETTEUR, ADMIN | Métadonnées (propriétaire ou admin) |
+| `GET` | `/documents/{id}/verify` | EMETTEUR, ADMIN | Référence d'intégrité (propriétaire ou admin) |
+| `DELETE` | `/documents/{id}` | ADMIN | Suppression |
 
-**Authentification :** `Authorization: Bearer <token>` dans chaque requête protégée.
+### Contrat pour le frontend
+- Axios : `withCredentials: true` (le cookie de session est envoyé automatiquement ; ne jamais stocker de jeton dans `localStorage`).
+- Garder `csrfToken` **en mémoire** (store Zustand) et l'envoyer dans l'en-tête `X-CSRF-Token` sur chaque `POST` / `PUT` / `PATCH` / `DELETE`. Au chargement de l'application, appeler `GET /auth/me` pour le récupérer.
+- `401` → retour à l'écran de connexion. `401` avec `type` finissant par `reauthentication-required` → redemander le mot de passe (`POST /auth/login`) puis rejouer l'action. `429` → respecter `Retry-After`.
 
----
+## Configuration (propriétés système WildFly ou variables d'environnement)
+
+Par défaut l'application est en mode **prod** : si un secret manque, le déploiement échoue (fail closed).
+
+| Propriété (`-D…` / `/system-property=`) | Variable d'env. | Rôle |
+|---|---|---|
+| `secureproof.mode` | `SECUREPROOF_MODE` | `dev` autorise des clés éphémères et un admin au mot de passe généré (affiché dans les logs) |
+| `secureproof.paseto.seed` | `SECUREPROOF_PASETO_SEED` | 32 octets base64 (`openssl rand -base64 32`) — signe les sessions |
+| `secureproof.audit.hmac-key` | `SECUREPROOF_AUDIT_HMAC_KEY` | 32 octets base64 — chaîne d'audit |
+| `secureproof.admin.email` / `secureproof.admin.password` | `SECUREPROOF_ADMIN_EMAIL` / `…_PASSWORD` | Administrateur initial |
+| `secureproof.cors.allowed-origins` | `SECUREPROOF_CORS_ALLOWED_ORIGINS` | Origines autorisées pour les requêtes modifiant l'état (défaut : `https://secureproof.local,https://www.secureproof.local`) |
+| `secureproof.storage.dir` | `SECUREPROOF_STORAGE_DIR` | Stockage privé des PDF (défaut : `${jboss.server.data.dir}/secureproof/documents`) |
+| `secureproof.audit.anchor-file` | `SECUREPROOF_AUDIT_ANCHOR_FILE` | Fichier d'ancrage quotidien, sur un emplacement indépendant |
+| `secureproof.ratelimit.requests-per-minute` / `imports-per-minute` | … | Défauts 100 / 5 |
+
+Les secrets ne doivent jamais être commités (Gitleaks bloque la CI) ; en production, les fournir via le Credential Store Elytron ou des variables d'environnement.
+
+**À ajuster côté Undertow pour le déploiement :**
+- `max-post-size` du listener HTTPS ≥ 21 Mo (défaut WildFly : 10 Mo, trop petit pour des PDF de 20 Mo).
+- CORS de l'hôte API : `Access-Control-Allow-Origin` doit renvoyer l'origine exacte du frontend (pas `*`, refusé par les navigateurs avec `Allow-Credentials: true`) et `Access-Control-Allow-Headers` doit inclure `x-csrf-token`.
+
+### Lancer en local (dev)
+```bash
+mvn -f backend/pom.xml clean package
+cp backend/secureproof-api/target/secureproof-api.war $JBOSS_HOME/standalone/deployments/
+$JBOSS_HOME/bin/standalone.sh -Dsecureproof.mode=dev
+# Le mot de passe de admin@secureproof.local est affiché dans le log au démarrage.
+```
 
 ## CI/CD
 

@@ -36,4 +36,13 @@ class Argon2idHasherTest {
         assertFalse(parts[0].isBlank());
         assertFalse(parts[1].isBlank());
     }
+
+    @Test
+    void malformedStoredValue_returnsFalse_neverThrows() {
+        char[] pw = "x".toCharArray();
+        assertFalse(Argon2idHasher.verify(pw, "no-dollar"));
+        assertFalse(Argon2idHasher.verify(pw, "***$***"));
+        assertFalse(Argon2idHasher.verify(pw, "YQ==$YQ=="));
+        assertFalse(Argon2idHasher.verify(pw, null));
+    }
 }

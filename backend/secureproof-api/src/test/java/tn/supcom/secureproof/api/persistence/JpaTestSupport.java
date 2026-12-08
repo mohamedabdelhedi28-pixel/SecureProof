@@ -37,13 +37,15 @@ public final class JpaTestSupport implements AutoCloseable {
     public static final List<Class<?>> ENTITIES = List.of(
             UserEntity.class, RevokedSessionEntity.class, LoginLockEntity.class,
             AuditEntryEntity.class, DocumentEntity.class, VerificationEntity.class,
-            DistributionEntity.class, DownloadEntity.class);
+            DistributionEntity.class, DownloadEntity.class,
+            tn.supcom.secureproof.api.store.AnalysisEntity.class);
 
     /** The DBA scripts, in the order they are applied in production. */
     public static final List<Path> SCRIPTS = List.of(
             Path.of("..", "db", "schema.sql"),
             Path.of("..", "db", "002_document_protection.sql"),
-            Path.of("..", "db", "003_distributions.sql"));
+            Path.of("..", "db", "003_distributions.sql"),
+            Path.of("..", "db", "004_analyses.sql"));
 
     public final String jdbcUrl;
     public final EntityManagerFactory emf;

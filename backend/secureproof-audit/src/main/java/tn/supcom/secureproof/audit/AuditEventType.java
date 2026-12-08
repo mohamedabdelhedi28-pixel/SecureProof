@@ -26,6 +26,10 @@ public enum AuditEventType {
     DISTRIBUTION_REVOKED,
     DISTRIBUTION_DOWNLOAD,
 
+    // Investigations (phase 5)
+    ANALYSIS_PERFORMED,
+    ANALYSIS_REPORT_DOWNLOAD,
+
     // Request-level protections
     ACCESS_DENIED,
     CSRF_REJECTED,

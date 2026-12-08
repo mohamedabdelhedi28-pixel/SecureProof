@@ -44,6 +44,7 @@ public class IntegrityKeyRing {
     static final int KEY_BYTES = 32;
     private static final byte[] DOMAIN = "secureproof/document-association/v1".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] DISTRIBUTION_DOMAIN = "secureproof/distribution-association/v1".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] ANALYSIS_DOMAIN = "secureproof/analysis-result/v1".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] SEED_DOMAIN = "secureproof/marking-seed/v1".getBytes(StandardCharsets.US_ASCII);
 
     private int currentVersion;
@@ -150,6 +151,25 @@ public class IntegrityKeyRing {
                 mac(key, SEED_DOMAIN, "watermark", Objects.requireNonNull(distributionId)),
                 mac(key, SEED_DOMAIN, "fingerprint", distributionId),
                 fingerprint);
+    }
+
+    // ---- investigation results (T-04) -------------------------------------------------------
+
+    /** @param distributionId null when no single distribution is designated */
+    public record AnalysisAssociation(String analysisId, String analystId, String submittedSha256, String confidence,
+                                      String distributionId, String reportSha256, String analyzedAt) {}
+
+    public Seal seal(AnalysisAssociation a) {
+        return seal(ANALYSIS_DOMAIN, fields(a));
+    }
+
+    public boolean verify(AnalysisAssociation a, int keyVersion, String hmacHex) {
+        return verify(ANALYSIS_DOMAIN, fields(a), keyVersion, hmacHex);
+    }
+
+    private static String[] fields(AnalysisAssociation a) {
+        return new String[]{a.analysisId(), a.analystId(), a.submittedSha256(), a.confidence(),
+                a.distributionId() == null ? "" : a.distributionId(), a.reportSha256(), a.analyzedAt()};
     }
 
     // ---- HMAC -------------------------------------------------------------------------------

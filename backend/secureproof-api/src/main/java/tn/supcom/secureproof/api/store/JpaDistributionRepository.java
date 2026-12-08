@@ -49,6 +49,15 @@ public class JpaDistributionRepository implements DistributionRepository {
     }
 
     @Override
+    public List<DistributionRecord> findRecent(int limit) {
+        return em.createQuery("SELECT d FROM DistributionEntity d ORDER BY d.distributedAt DESC, d.id", DistributionEntity.class)
+                .setMaxResults(limit)
+                .getResultStream()
+                .map(DistributionEntity::toModel)
+                .toList();
+    }
+
+    @Override
     public List<DistributionRecord> findByRecipient(String recipientId) {
         return list("SELECT d FROM DistributionEntity d WHERE d.recipientId = :v ORDER BY d.distributedAt DESC, d.id", recipientId);
     }

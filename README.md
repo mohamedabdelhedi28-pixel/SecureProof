@@ -17,7 +17,7 @@ Plateforme de protection et de traçabilité de documents PDF par stéganographi
 ```
 secureproof/
 ├── backend/                       (Maven multi-modules)
-│   ├── db/                        Scripts SQL MySQL : schema.sql (001), 002_document_protection.sql, 003_distributions.sql, mysql-security.sql (droits + triggers)
+│   ├── db/                        Scripts SQL MySQL : schema.sql (001), 002_document_protection.sql, 003_distributions.sql, 004_analyses.sql, mysql-security.sql (droits + triggers)
 │   ├── secureproof-common/        JAR — configuration, chargement des secrets, erreurs RFC 9457, rate limiting
 │   ├── secureproof-pdf-engine/    JAR — contrat avec le worker PDF (protocole, magic bytes, taille) — sans dépendance
 │   ├── secureproof-pdf-worker/    JAR autonome — PDFBox : validation, stéganographie PDFSteg + OPAC, watermark DCT + fingerprint QIM (processus isolé)
@@ -123,6 +123,15 @@ L'atelier de développement présente les quatre rôles cibles avec des données
 - Les distributions ne sont jamais supprimées (preuves) : seule la révocation est modifiable, une fois (droit par colonne + trigger).
 - La vérification d'une copie exacte répond `INTACT` et désigne la distribution.
 - **Limite** : les marques disparaissent si l'on supprime les images du PDF ou si on l'imprime puis le numérise ([mesures](docs/rapport_comparatif_steganographie.md)).
+### Investigation (EF-17, EF-18, EF-T4, SEC-NR-02/03)
+- L'analyste soumet un PDF suspect : contrôle d'intégrité, puis recherche du watermark et du fingerprint parmi les distributions du document identifié (sinon les 320 plus récentes, ou celles d'un document désigné par l'analyste).
+- Niveau d'attribution :
+  - `CONFIRMED` : identifiant caché **et** fingerprint concordants, HMAC valides, une seule distribution désignée ;
+  - `PROBABLE` : indices cohérents mais incomplets, ou plusieurs destinataires désignés ;
+  - `INCONCLUSIVE` : aucune distribution authentique désignée, ou indices contradictoires.
+- Rapport PDF horodaté ; son SHA-256 est journalisé et scellé par HMAC. Un rapport ou un résultat modifié n'est pas servi.
+- Réservé à `ANALYSTE` et `ADMIN` ; le fingerprint n'est visible que par eux.
+- L'attribution est un résultat technique, pas une preuve juridique.
 
 ### Infrastructure WildFly
 - TLS 1.3 strict, en-têtes CSP / HSTS / X-Frame-Options via scripts CLI Undertow.
@@ -183,9 +192,10 @@ mysql -u root -p -e "CREATE DATABASE secureproof"
 mysql -u root -p secureproof < backend/db/schema.sql
 mysql -u root -p secureproof < backend/db/002_document_protection.sql
 mysql -u root -p secureproof < backend/db/003_distributions.sql
+mysql -u root -p secureproof < backend/db/004_analyses.sql
 mysql -u root -p -e "CREATE USER 'secureproof_app'@'%' IDENTIFIED BY '<mot de passe fort>' REQUIRE SSL"
 mysql -u root -p < backend/db/mysql-security.sql
-# Base existante : appliquer seulement les migrations manquantes (002, 003) puis relancer mysql-security.sql
+# Base existante : appliquer seulement les migrations manquantes (002, 003, 004) puis relancer mysql-security.sql
 
 # 2. Environnement de WildFly (secret store ou variables d'environnement du service)
 export SECUREPROOF_DB_URL='jdbc:mysql://localhost:3306/secureproof?sslMode=REQUIRED&connectionTimeZone=UTC'
@@ -227,15 +237,18 @@ Base : `https://<host>/api` — toutes les erreurs sont au format `application/p
 | `GET` | `/documents` | EMETTEUR, ADMIN | Documents de l'utilisateur connecté |
 | `GET` | `/documents/{id}` | EMETTEUR, ADMIN | Métadonnées (propriétaire ou admin) |
 | `GET` | `/documents/{id}/protected` | EMETTEUR, ADMIN | Téléchargement de la version protégée (propriétaire ou admin) |
-| `GET` | `/documents/{id}/verifications` | EMETTEUR, ADMIN | Historique des vérifications (propriétaire ou admin) |
+| `GET` | `/documents/{id}/verifications` | EMETTEUR, ADMIN, ANALYSTE | Historique des vérifications (propriétaire ou admin) |
 | `POST` | `/verifications` | EMETTEUR, ADMIN, ANALYSTE | Vérifie un PDF soumis (corps `application/pdf`) → `{status, …}` |
 | `DELETE` | `/documents/{id}` | ADMIN | Suppression (fichiers et copies ; distributions révoquées, historique conservé) |
 | `GET` | `/recipients` | EMETTEUR, ADMIN | Destinataires sélectionnables (`id`, `email`) |
 | `POST` | `/documents/{id}/distributions` | EMETTEUR, ADMIN | `{recipientIds: […]}` → une copie marquée par destinataire (`201`, `400`, `409`) |
-| `GET` | `/documents/{id}/distributions` | EMETTEUR, ADMIN | Historique des distributions et nombre de téléchargements |
+| `GET` | `/documents/{id}/distributions` | EMETTEUR, ADMIN, ANALYSTE | Historique des distributions et nombre de téléchargements |
 | `GET` | `/distributions` | DESTINATAIRE | Ses propres copies |
 | `GET` | `/distributions/{id}/copy` | DESTINATAIRE | Téléchargement de sa copie (`404`, `410` si révoquée) |
 | `POST` | `/distributions/{id}/revoke` | EMETTEUR, ADMIN | Révocation (connexion récente exigée) |
+| `POST` | `/analyses?documentId=` | ANALYSTE, ADMIN | Analyse d'un PDF suspect (corps `application/pdf`) → intégrité, niveau d'attribution, suspects |
+| `GET` | `/analyses` et `/analyses/{id}` | ANALYSTE, ADMIN | Historique des analyses |
+| `GET` | `/analyses/{id}/report` | ANALYSTE, ADMIN | Rapport d'investigation PDF |
 
 ### Contrat pour le frontend
 - Axios : `withCredentials: true` (le cookie de session est envoyé automatiquement ; ne jamais stocker de jeton dans `localStorage`).
@@ -260,7 +273,7 @@ Par défaut l'application est en mode **prod** : si un secret manque, le déploi
 | `secureproof.engine.timeout-seconds` / `max-concurrent` / `max-queued` | … | Défauts 30 / 2 / 20 |
 | `secureproof.engine.command-prefix` | `SECUREPROOF_ENGINE_COMMAND_PREFIX` | Lanceur bac à sable placé devant `java` (liste séparée par des virgules), vide par défaut |
 | `secureproof.engine.work-dir` / `worker-jar` / `java` | … | Répertoire de travail (défaut `${jboss.server.temp.dir}/secureproof-engine`), jar du worker (défaut : celui du WAR), JVM à lancer |
-| `secureproof.ratelimit.requests-per-minute` / `imports-per-minute` / `verifications-per-minute` / `distributions-per-minute` | … | Défauts 100 / 5 / 10 / 5 |
+| `secureproof.ratelimit.requests-per-minute` / `imports-per-minute` / `verifications-per-minute` / `distributions-per-minute` / `analyses-per-minute` | … | Défauts 100 / 5 / 10 / 5 / 5 |
 
 Les secrets ne doivent jamais être commités (Gitleaks bloque la CI) ; en production, les fournir via le Credential Store Elytron ou des variables d'environnement.
 

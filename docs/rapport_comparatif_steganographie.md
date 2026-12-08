@@ -229,3 +229,21 @@ détectables.
 cd backend
 SECUREPROOF_REPORT_MARKS=target/marks-table.md mvn -pl secureproof-pdf-worker test -Dtest=MarkingTest#writeMarkingReport
 ```
+
+## 10. Corrélation et attribution (EF-17, EF-T4)
+
+Cas obtenus de bout en bout sur l'application déployée (WildFly + MySQL, document d'une page,
+deux destinataires) :
+
+| Fichier suspect | Intégrité | Attribution |
+|---|---|---|
+| Copie d'un destinataire, octets modifiés | modifié | confirmé |
+| Copie dont les images sont supprimées | modifié | non concluant |
+| Seule la couche de marquage, reportée dans un autre PDF | non extractible | probable |
+| Original jamais distribué | non extractible | non concluant |
+| Copie réattribuée à un autre compte en base (trigger retiré) | modifié | non concluant + alerte |
+
+La troisième ligne montre pourquoi un fingerprint seul ne confirme jamais : la couche d'une
+copie peut être transplantée dans un autre fichier pour accuser son destinataire. Même
+« confirmé » reste un résultat technique : qui détient une copie peut la modifier ou la
+diffuser depuis un compte compromis. Une analyse a pris moins d'une seconde.

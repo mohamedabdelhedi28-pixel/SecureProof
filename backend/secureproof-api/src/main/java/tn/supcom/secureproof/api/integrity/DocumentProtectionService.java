@@ -109,10 +109,11 @@ public class DocumentProtectionService {
      * @param referenceTampered a reference (document or distribution) matching the file FAILED
      *                          its HMAC check: the database was modified (SEC-AUD-04 alert)
      * @param techniques       techniques that yielded an identifier
+     * @param conflictingIds   the techniques returned different identifiers
      */
     public record Outcome(VerificationRecord record, Optional<DocumentRecord> document,
                           Optional<DistributionRecord> distribution,
-                          boolean referenceTampered, Set<Technique> techniques) {}
+                          boolean referenceTampered, Set<Technique> techniques, boolean conflictingIds) {}
 
     /**
      * @throws PdfEngine.Rejected the submitted PDF is refused (dangerous or malformed)
@@ -166,7 +167,7 @@ public class DocumentProtectionService {
         verifications.save(record);
         Set<Technique> found = extracted.ids().isEmpty()
                 ? EnumSet.noneOf(Technique.class) : EnumSet.copyOf(extracted.ids().keySet());
-        return new Outcome(record, Optional.ofNullable(match), Optional.ofNullable(copy), tampered, found);
+        return new Outcome(record, Optional.ofNullable(match), Optional.ofNullable(copy), tampered, found, ids.size() > 1);
     }
 
     /** EF-T3: the distribution association (recipient, fingerprint, copy hash...) must carry a valid HMAC. */

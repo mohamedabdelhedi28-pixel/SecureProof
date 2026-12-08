@@ -3,12 +3,13 @@ package tn.supcom.secureproof.api.store;
 import jakarta.enterprise.context.ApplicationScoped;
 
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * In-memory document metadata store.
- * TODO: replace with JPA + MySQL 9.x. Document bytes are not stored here (filesystem / object store).
+ * TODO (phase 2): replace with JPA + MySQL (same public methods). File bytes live in PdfStorage.
  */
 @ApplicationScoped
 public class InMemoryDocumentStore {
@@ -26,6 +27,7 @@ public class InMemoryDocumentStore {
     public Collection<DocumentRecord> findByOwner(String ownerId) {
         return store.values().stream()
                 .filter(d -> d.ownerId().equals(ownerId))
+                .sorted(Comparator.comparing(DocumentRecord::uploadedAt).reversed())
                 .toList();
     }
 

@@ -16,6 +16,12 @@ import java.util.List;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
+import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import tn.supcom.secureproof.iam.model.UserRole;
+
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -52,6 +58,34 @@ class EndpointSecurityArchitectureTest {
                 "Security annotation violations detected:\n - " + String.join("\n - ", violations));
     }
 
+    /**
+     * A typo or a stale role name in @RolesAllowed (e.g. the former "SUBMITTER") would
+     * silently lock everybody out of an endpoint: every role name must be a UserRole.
+     */
+    @Test
+    void rolesAllowed_onlyUsesExistingRoles() throws Exception {
+        Set<String> known = Arrays.stream(UserRole.values()).map(Enum::name).collect(Collectors.toSet());
+        List<Class<?>> classes = new ArrayList<>();
+        classes.addAll(findClassesInPackage("tn.supcom.secureproof.api"));
+        classes.addAll(findClassesInPackage("tn.supcom.secureproof.iam.resource"));
+
+        List<String> violations = new ArrayList<>();
+        for (Class<?> clazz : classes) {
+            checkRoles(clazz.getName(), clazz.getAnnotation(RolesAllowed.class), known, violations);
+            for (Method m : clazz.getDeclaredMethods()) {
+                checkRoles(clazz.getName() + "#" + m.getName(), m.getAnnotation(RolesAllowed.class), known, violations);
+            }
+        }
+        assertTrue(violations.isEmpty(), "Unknown roles:\n - " + String.join("\n - ", violations));
+    }
+
+    private static void checkRoles(String where, RolesAllowed ra, Set<String> known, List<String> violations) {
+        if (ra == null) return;
+        for (String r : ra.value()) {
+            if (!known.contains(r)) violations.add(where + " uses unknown role '" + r + "'");
+        }
+    }
+
     private boolean hasSecurityAnnotation(Annotation[] annotations) {
         for (Annotation ann : annotations) {
             Class<? extends Annotation> t = ann.annotationType();
@@ -73,8 +107,9 @@ class EndpointSecurityArchitectureTest {
             } else if ("jar".equals(url.getProtocol())) {
                 // path inside jar: file:/path/to/artifact.jar!/tn/supcom/...
                 String spec = url.getFile();
-                String jarPath = spec.substring(5, spec.indexOf('!'));
-                try (JarFile jar = new JarFile(jarPath)) {
+                // spec = "file:/path/with%20spaces/x.jar!/pkg" -> decode through URI, not substring
+                File jarFile = new File(java.net.URI.create(spec.substring(0, spec.indexOf('!'))));
+                try (JarFile jar = new JarFile(jarFile)) {
                     Enumeration<JarEntry> entries = jar.entries();
                     while (entries.hasMoreElements()) {
                         String name = entries.nextElement().getName();

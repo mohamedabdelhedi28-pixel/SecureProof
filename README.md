@@ -182,7 +182,7 @@ npm --prefix frontend run build
 ./deploy/deploy.sh prod
 ```
 
-Les scripts CLI WildFly (`deploy/default-host.cli`, `deploy/add-api.cli`) configurent Undertow et les en-têtes de sécurité. Le déploiement du WAR `secureproof-api.war`, le routage de la PWA et la connexion à l'API restent à valider sur WildFly.
+Les scripts CLI WildFly (`deploy/default-host.cli`, `deploy/add-api.cli`) configurent Undertow et les en-têtes de sécurité. Le déploiement du WAR `secureproof-api-1.0.war`, le routage de la PWA et la connexion à l'API restent à valider sur WildFly.
 
 ### Base de données (une fois par environnement, avant le premier déploiement du WAR)
 
@@ -288,7 +288,7 @@ docker run -d --name sp-mysql -p 127.0.0.1:3306:3306 -e MYSQL_ROOT_PASSWORD='<ro
 # puis les étapes 1 à 3 de « Base de données » ci-dessus (mysql via : docker exec -i sp-mysql mysql -uroot -p…)
 
 mvn -f backend/pom.xml clean package
-cp backend/secureproof-api/target/secureproof-api.war $JBOSS_HOME/standalone/deployments/
+cp backend/secureproof-api/target/secureproof-api-1.0.war $JBOSS_HOME/standalone/deployments/
 $JBOSS_HOME/bin/standalone.sh -Dsecureproof.mode=dev
 # Le mot de passe de admin@secureproof.local est affiché dans le log au premier démarrage.
 # En mode dev sans clés configurées, les clés sont éphémères : fixer SECUREPROOF_PASETO_SEED et

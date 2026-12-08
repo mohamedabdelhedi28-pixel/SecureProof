@@ -91,6 +91,7 @@ public class VerificationResource {
                         ? AuditEventType.DOCUMENT_VERIFY_SUCCESS : AuditEventType.DOCUMENT_VERIFY_FAILURE,
                 ctx, "SUCCESS", "Verification " + v.id() + ": " + v.status()
                         + (v.documentId() != null ? " for document " + v.documentId() : "")
+                        + (v.distributionId() != null ? " (distributed copy " + v.distributionId() + ")" : "")
                         + " (submitted sha256=" + v.submittedSha256() + ")");
 
         var techniques = Json.createArrayBuilder();
@@ -102,10 +103,18 @@ public class VerificationResource {
                 .add("verifiedAt", v.verifiedAt().toString())
                 .add("techniquesFound", techniques)
                 .add("referenceIntegrity", !outcome.referenceTampered());
-        outcome.document().filter(this::mayDisclose).ifPresent(d -> result.add("document", Json.createObjectBuilder()
-                .add("id", d.id())
-                .add("filename", d.filename())
-                .add("uploadedAt", d.uploadedAt().toString())));
+        outcome.document().filter(this::mayDisclose).ifPresent(d -> {
+            result.add("document", Json.createObjectBuilder()
+                    .add("id", d.id())
+                    .add("filename", d.filename())
+                    .add("uploadedAt", d.uploadedAt().toString()));
+            // exact copy of a distribution: who received it is part of the answer (EF-14)
+            outcome.distribution().ifPresent(c -> result.add("distribution", Json.createObjectBuilder()
+                    .add("id", c.id())
+                    .add("recipientId", c.recipientId())
+                    .add("distributedAt", c.distributedAt().toString())
+                    .add("active", c.active())));
+        });
         return Response.ok(result.build()).build();
     }
 

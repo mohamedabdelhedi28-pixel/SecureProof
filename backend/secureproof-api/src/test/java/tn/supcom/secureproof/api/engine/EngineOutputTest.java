@@ -73,4 +73,53 @@ class EngineOutputTest {
         assertThrows(PdfEngine.Failure.class, () -> EngineOutput.parseExtract(
                 "status=OK\npages=1\ntechnique.PDFSTEG=3f2b9c4e-8d1a-1c7b-9e6f-0a1b2c3d4e5f\ntechnique.OPAC=NONE\n", 0));
     }
+
+    @Test
+    void validMark() {
+        assertEquals(new EngineOutput.MarkSummary(12, 4),
+                EngineOutput.parseMark("status=OK\npages=12\nmarked.pages=4\n", 0));
+    }
+
+    @Test
+    void malformedMark_isAFailure() {
+        String[] bad = {
+                "status=OK\npages=2\n",                               // missing marked.pages
+                "status=OK\npages=2\nmarked.pages=3\n",               // more than the pages
+                "status=OK\npages=2\nmarked.pages=0\n",
+                "status=OK\npages=2\nmarked.pages=1\ntechnique.OPAC=APPLIED\n", // key of another operation
+                "status=OK\npages=2\nmarked.pages=1\nwm.0=50\n",
+        };
+        for (String out : bad) {
+            assertThrows(PdfEngine.Failure.class, () -> EngineOutput.parseMark(out, 0), out.replace("\n", "|"));
+        }
+        assertThrows(PdfEngine.Rejected.class, () -> EngineOutput.parseMark("status=REJECTED\nreason=MALFORMED\n", 2));
+    }
+
+    @Test
+    void validDetect_keepsTheCandidateOrder() {
+        PdfEngine.Detected d = EngineOutput.parseDetect(
+                "status=OK\npages=3\nimages=2\nwm.0=-12\nfp.0=30\nwm.1=874\nfp.1=64\n", 0, 2);
+        assertEquals(3, d.pages());
+        assertEquals(2, d.images());
+        assertEquals(new PdfEngine.Score(-1.2, 30), d.scores().get(0));
+        assertEquals(new PdfEngine.Score(87.4, 64), d.scores().get(1));
+        assertFalse(d.scores().get(0).watermark());
+        assertTrue(d.scores().get(1).watermark() && d.scores().get(1).fingerprint());
+    }
+
+    @Test
+    void detectOutputMustMatchTheCandidates() {
+        String one = "status=OK\npages=1\nimages=1\nwm.0=10\nfp.0=40\n";
+        assertThrows(PdfEngine.Failure.class, () -> EngineOutput.parseDetect(one, 0, 2));            // missing candidate 1
+        assertThrows(PdfEngine.Failure.class, () -> EngineOutput.parseDetect(one + "wm.1=5\nfp.1=3\n", 0, 1)); // extra
+        assertThrows(PdfEngine.Failure.class, () -> EngineOutput.parseDetect(one.replace("fp.0=40", "fp.0=65"), 0, 1));
+        assertThrows(PdfEngine.Failure.class, () -> EngineOutput.parseDetect(one.replace("wm.0=10", "wm.0=1e3"), 0, 1));
+        assertThrows(PdfEngine.Failure.class, () -> EngineOutput.parseDetect(one.replace("wm.0", "wm.00"), 0, 1));
+        assertThrows(PdfEngine.Failure.class, () -> EngineOutput.parseDetect(one, 0, 0));
+        assertThrows(PdfEngine.Failure.class, () -> EngineOutput.parseDetect(one, 0, 65));
+        // 64 candidates fit in the output limits
+        StringBuilder full = new StringBuilder("status=OK\npages=200\nimages=32\n");
+        for (int i = 0; i < 64; i++) full.append("wm.").append(i).append("=-99999\nfp.").append(i).append("=64\n");
+        assertEquals(64, EngineOutput.parseDetect(full.toString(), 0, 64).scores().size());
+    }
 }

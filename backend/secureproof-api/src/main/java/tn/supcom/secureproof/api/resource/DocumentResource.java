@@ -9,6 +9,7 @@ import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriBuilder;
+import tn.supcom.secureproof.api.distribution.DistributionService;
 import tn.supcom.secureproof.api.filter.RateLimits;
 import tn.supcom.secureproof.api.storage.Filenames;
 import tn.supcom.secureproof.api.storage.PdfStorage;
@@ -50,6 +51,7 @@ public class DocumentResource {
     @Inject DocumentRepository store;
     @Inject VerificationRepository verifications;
     @Inject DocumentProtectionService protection;
+    @Inject DistributionService distributionService;
     @Inject PdfStorage storage;
     @Inject RateLimits rateLimits;
     @Inject ChainedAuditService audit;
@@ -150,7 +152,8 @@ public class DocumentResource {
                 .add("status", v.status().name())
                 .add("submittedSha256", v.submittedSha256())
                 .add("performedBy", v.performedBy())
-                .add("verifiedAt", v.verifiedAt().toString())));
+                .add("verifiedAt", v.verifiedAt().toString())
+                .add("distributionId", v.distributionId() == null ? "" : v.distributionId())));
         return Response.ok(arr.build()).build();
     }
 
@@ -159,11 +162,14 @@ public class DocumentResource {
     @RolesAllowed(Roles.ADMIN)
     public Response delete(@PathParam("id") String id) {
         DocumentRecord doc = loadAuthorized(id);
+        // distributions stay on record (evidence for investigations); access to them ends here
+        int revoked = distributionService.retireAll(doc.id(), currentSession.userId());
         store.delete(doc.id());
         storage.delete(doc.storageKey());
         if (doc.protection() != null) storage.delete(doc.protection().protectedStorageKey());
         audit.record(AuditEventType.DOCUMENT_DELETE, AuditContext.from(requestMetadata), "SUCCESS",
-                "Deleted " + doc.id() + " (" + doc.filename() + ", sha256=" + doc.originalSha256() + ")");
+                "Deleted " + doc.id() + " (" + doc.filename() + ", sha256=" + doc.originalSha256()
+                        + "); " + revoked + " active distribution(s) revoked, copies deleted");
         return Response.noContent().build();
     }
 

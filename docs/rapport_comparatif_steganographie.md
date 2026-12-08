@@ -156,8 +156,8 @@ Raisons :
 
 - **Impression / numérisation, capture d'écran, re-saisie, conversion vers un autre format** :
   le marqueur est perdu (mesuré pour l'impression simulée). Ces cas relèvent du watermark DCT et
-  du fingerprint QIM (EF-12, EF-13), prévus avec la distribution des copies par destinataire.
-  Leur robustesse n'est pas présumée.
+  du fingerprint QIM (EF-12, EF-13), ajoutés à la distribution des copies : leurs mesures et
+  leurs propres limites sont au §9.
 - **PDF scannés sans texte ni tracés** : aucune des deux techniques n'a de porteurs, et l'import
   est refusé (`NO_CAPACITY`).
 - **Attaquant qui connaît les deux techniques** : il peut combiner suppression du texte invisible
@@ -175,3 +175,57 @@ SECUREPROOF_REPORT=target/report-table.md mvn -pl secureproof-pdf-worker test -D
 
 Les assertions de complémentarité et de perte à l'impression simulée sont exécutées à chaque
 build (CI). Le tableau n'est écrit que si `SECUREPROOF_REPORT` est défini.
+
+## 9. Watermark et fingerprint des copies distribuées (EF-12, EF-13, EF-T2)
+
+### 9.1 Principe
+
+Une image de 256 × 352 niveaux de gris, dessinée en pleine page avec une opacité nulle sur au
+plus 4 pages réparties dans le document. Le **watermark** est un signal étalé sur des
+coefficients DCT (détection par corrélation, seuil z ≥ 6). Le **fingerprint** est un code de
+64 bits inséré par QIM à des positions pseudo-aléatoires (seuil : 56 bits sur 64). La détection
+compare un fichier suspect aux distributions candidates, dont le serveur recalcule les graines.
+
+### 9.2 Mesures
+
+20 distributions par transformation, document de 5 pages. La colonne UUID rappelle la
+stéganographie de l'import (§3).
+
+| Transformation | Watermark DCT détecté | Fingerprint QIM retrouvé | UUID (stéganographie) retrouvé |
+|---|---:|---:|---:|
+| Ré-enregistrement complet + métadonnées supprimées | 100 % | 100 % | 100 % |
+| Recompression JPEG des images, qualité 75 | 100 % | 100 % | 100 % |
+| Recompression JPEG des images, qualité 50 | 100 % | 100 % | 100 % |
+| Recompression JPEG des images, qualité 25 | 100 % | 100 % | 100 % |
+| Sous-échantillonnage des images ×0,5 (+ JPEG 75) | 100 % | 100 % | 100 % |
+| Suppression des pages 1 et 2 | 100 % | 100 % | 0 % |
+| Suppression des images | 0 % | 0 % | 100 % |
+| Impression + numérisation simulée (pages remplacées par leur image 150 dpi) | 0 % | 0 % | 0 % |
+
+Fausses alarmes : 0 sur 200 mauvais candidats (z max 2.3, seuil 6.0 ; accord max 42/64, seuil 56/64).
+Marquage d'une copie (5 pages) : 28 ms ; taille ajoutée : +16325 octets.
+
+Le rendu des pages marquées est identique au pixel près (150 dpi) et le texte extrait est
+inchangé. Un moyennage des couches de deux copies (collusion) laisse les deux watermarks
+détectables.
+
+### 9.3 Lecture
+
+- Les marques **résistent** au ré-enregistrement, à la recompression JPEG (jusqu'à la qualité
+  25), au sous-échantillonnage ×0,5 et à la suppression de pages.
+- La **suppression des images** les efface totalement ; l'UUID du document survit alors mais
+  ne désigne aucun destinataire. Cette attaque est facile pour qui connaît le procédé.
+- L'**impression suivie d'une numérisation** efface tout. Un attaquant averti peut donc rendre
+  l'attribution impossible : l'absence de marque ne prouve rien.
+- La **suppression des premières pages** fait perdre l'UUID, car la stéganographie le place au
+  début du document ; les marques, réparties, subsistent. À traiter à l'investigation, ou en
+  répétant l'UUID sur plusieurs pages.
+- Non testés : collusion de plus de deux copies, collusion par différence, transformations
+  géométriques, numérisation réelle.
+
+### 9.4 Reproduire
+
+```bash
+cd backend
+SECUREPROOF_REPORT_MARKS=target/marks-table.md mvn -pl secureproof-pdf-worker test -Dtest=MarkingTest#writeMarkingReport
+```

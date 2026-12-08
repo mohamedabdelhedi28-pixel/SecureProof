@@ -4,6 +4,8 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import tn.supcom.secureproof.api.engine.PdfEngine;
 import tn.supcom.secureproof.api.storage.PdfStorage;
+import tn.supcom.secureproof.api.store.DistributionRecord;
+import tn.supcom.secureproof.api.store.DistributionRepository;
 import tn.supcom.secureproof.api.store.DocumentRecord;
 import tn.supcom.secureproof.api.store.DocumentRepository;
 import tn.supcom.secureproof.api.store.VerificationRecord;
@@ -36,7 +38,8 @@ import java.util.stream.Collectors;
  *   with the current integrity key;  5. both files stored, metadata saved.
  *
  * Verification: never INTACT unless an identifier was extracted, the matching reference
- * passes its HMAC check and the SHA-256 is exactly the one of the delivered file.
+ * passes its HMAC check and the SHA-256 is exactly the one of a delivered file — the
+ * protected version, or a distributed copy whose own reference passes its HMAC check.
  */
 @ApplicationScoped
 public class DocumentProtectionService {
@@ -46,6 +49,7 @@ public class DocumentProtectionService {
     @Inject VerificationRepository verifications;
     @Inject PdfStorage storage;
     @Inject IntegrityKeyRing keys;
+    @Inject DistributionRepository distributions;
 
     public DocumentProtectionService() {
         // for CDI
@@ -54,12 +58,13 @@ public class DocumentProtectionService {
     /** For tests. */
     public DocumentProtectionService(PdfEngine engine, DocumentRepository documents,
                                      VerificationRepository verifications, PdfStorage storage,
-                                     IntegrityKeyRing keys) {
+                                     IntegrityKeyRing keys, DistributionRepository distributions) {
         this.engine = engine;
         this.documents = documents;
         this.verifications = verifications;
         this.storage = storage;
         this.keys = keys;
+        this.distributions = distributions;
     }
 
     // ---- import ---------------------------------------------------------------------------
@@ -100,11 +105,13 @@ public class DocumentProtectionService {
 
     /**
      * @param document         the authentic reference matched, if any
-     * @param referenceTampered a reference carrying the extracted identifier FAILED its HMAC
-     *                          check: the database was modified (SEC-AUD-04 alert)
+     * @param distribution     the authentic distributed copy whose exact hash was submitted, if any
+     * @param referenceTampered a reference (document or distribution) matching the file FAILED
+     *                          its HMAC check: the database was modified (SEC-AUD-04 alert)
      * @param techniques       techniques that yielded an identifier
      */
     public record Outcome(VerificationRecord record, Optional<DocumentRecord> document,
+                          Optional<DistributionRecord> distribution,
                           boolean referenceTampered, Set<Technique> techniques) {}
 
     /**
@@ -118,6 +125,7 @@ public class DocumentProtectionService {
 
         VerificationStatus status;
         DocumentRecord match = null;
+        DistributionRecord copy = null;
         boolean tampered = false;
         String extractedId = ids.isEmpty() ? null : ids.iterator().next().toString();
 
@@ -138,21 +146,37 @@ public class DocumentProtectionService {
                 extractedId = match.protection().embeddedId();
                 // Two techniques giving two different identifiers is itself a modification.
                 boolean sameFile = ids.size() == 1 && submittedSha.equals(match.protection().protectedSha256());
-                status = sameFile ? VerificationStatus.INTACT : VerificationStatus.MODIFIED;
+                if (!sameFile && ids.size() == 1) {
+                    // a distributed copy is a delivered version too (EF-14)
+                    for (DistributionRecord d : distributions.findByDocumentAndCopySha(match.id(), submittedSha)) {
+                        if (distributionSealIsValid(d)) {
+                            copy = d;
+                            break;
+                        }
+                        tampered = true;
+                    }
+                }
+                status = sameFile || copy != null ? VerificationStatus.INTACT : VerificationStatus.MODIFIED;
             }
         }
 
         VerificationRecord record = new VerificationRecord(UUID.randomUUID().toString(),
                 match == null ? null : match.id(), submittedSha, extractedId, status, actorId,
-                Instant.now().truncatedTo(ChronoUnit.MICROS));
+                Instant.now().truncatedTo(ChronoUnit.MICROS), copy == null ? null : copy.id());
         verifications.save(record);
         Set<Technique> found = extracted.ids().isEmpty()
                 ? EnumSet.noneOf(Technique.class) : EnumSet.copyOf(extracted.ids().keySet());
-        return new Outcome(record, Optional.ofNullable(match), tampered, found);
+        return new Outcome(record, Optional.ofNullable(match), Optional.ofNullable(copy), tampered, found);
+    }
+
+    /** EF-T3: the distribution association (recipient, fingerprint, copy hash...) must carry a valid HMAC. */
+    public boolean distributionSealIsValid(DistributionRecord d) {
+        return keys.verify(new IntegrityKeyRing.DistributionAssociation(d.id(), d.documentId(), d.recipientId(),
+                d.fingerprintId(), d.copySha256(), d.distributedAt().toString()), d.hmacKeyVersion(), d.associationHmac());
     }
 
     /** SEC-INT-02/03: the stored association must carry a valid HMAC. */
-    boolean sealIsValid(DocumentRecord d) {
+    public boolean sealIsValid(DocumentRecord d) {
         DocumentRecord.Protection p = d.protection();
         if (p == null) return false;
         return keys.verify(new IntegrityKeyRing.Association(d.id(), p.embeddedId(), d.originalSha256(),

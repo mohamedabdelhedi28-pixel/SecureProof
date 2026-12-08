@@ -18,6 +18,8 @@
         <class>tn.supcom.secureproof.audit.AuditEntryEntity</class>
         <class>tn.supcom.secureproof.api.store.DocumentEntity</class>
         <class>tn.supcom.secureproof.api.store.VerificationEntity</class>
+        <class>tn.supcom.secureproof.api.store.DistributionEntity</class>
+        <class>tn.supcom.secureproof.api.store.DownloadEntity</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
 
         <properties>

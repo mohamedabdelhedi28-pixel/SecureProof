@@ -130,6 +130,29 @@ public class ProcessPdfEngine implements PdfEngine {
         return admit(() -> runExtract(pdf));
     }
 
+    @Override
+    public Marked mark(byte[] pdf, MarkingKeys keys) {
+        String[] p = keys.encode().split(":");
+        String params = EngineProtocol.PARAM_WM_SEED + "=" + p[0] + "\n"
+                + EngineProtocol.PARAM_FP_SEED + "=" + p[1] + "\n"
+                + EngineProtocol.PARAM_FP_ID + "=" + p[2] + "\n";
+        return admit(() -> runMark(pdf, params));
+    }
+
+    @Override
+    public Detected detect(byte[] pdf, List<MarkingKeys> candidates) {
+        if (candidates.isEmpty() || candidates.size() > EngineProtocol.MAX_CANDIDATES) {
+            throw new IllegalArgumentException("Between 1 and " + EngineProtocol.MAX_CANDIDATES + " candidates");
+        }
+        StringBuilder params = new StringBuilder();
+        for (int i = 0; i < candidates.size(); i++) {
+            params.append(EngineProtocol.PARAM_CANDIDATE_PREFIX).append(i).append('=')
+                    .append(candidates.get(i).encode()).append('\n');
+        }
+        int n = candidates.size();
+        return admit(() -> runDetect(pdf, params.toString(), n));
+    }
+
     // ---- admission control (SEC-RES-02) ---------------------------------------------------
 
     private <T> T admit(AdmissionControl.Job<T> job) {
@@ -169,6 +192,37 @@ public class ProcessPdfEngine implements PdfEngine {
         } finally {
             deleteRecursively(job);
         }
+    }
+
+    private Marked runMark(byte[] pdf, String params) throws IOException, InterruptedException {
+        Path job = newJobDirectory();
+        try {
+            writeParams(job, params);
+            int exit = runWorker(job, pdf, EngineProtocol.OP_MARK, null);
+            EngineOutput.MarkSummary summary = EngineOutput.parseMark(readStdout(job), exit);
+            byte[] out = readOutput(job.resolve(EngineProtocol.OUTPUT_FILE));
+            return new Marked(out, summary.pages(), summary.markedPages());
+        } finally {
+            deleteRecursively(job); // also removes the seeds
+        }
+    }
+
+    private Detected runDetect(byte[] pdf, String params, int candidates) throws IOException, InterruptedException {
+        Path job = newJobDirectory();
+        try {
+            writeParams(job, params);
+            int exit = runWorker(job, pdf, EngineProtocol.OP_DETECT, null);
+            return EngineOutput.parseDetect(readStdout(job), exit, candidates);
+        } finally {
+            deleteRecursively(job);
+        }
+    }
+
+    /** Seeds go through a file of the private job directory, never through argv (visible in ps). */
+    private static void writeParams(Path job, String params) throws IOException {
+        byte[] b = params.getBytes(StandardCharsets.US_ASCII);
+        if (b.length > EngineProtocol.MAX_PARAMS_BYTES) throw new Failure("Too many marking parameters");
+        Files.write(job.resolve(EngineProtocol.PARAMS_FILE), b, StandardOpenOption.CREATE_NEW);
     }
 
     private int runWorker(Path job, byte[] pdf, String op, String arg) throws IOException, InterruptedException {

@@ -5,7 +5,9 @@ import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.EntityTransaction;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceUnitTransactionType;
+import tn.supcom.secureproof.api.store.DistributionEntity;
 import tn.supcom.secureproof.api.store.DocumentEntity;
+import tn.supcom.secureproof.api.store.DownloadEntity;
 import tn.supcom.secureproof.api.store.VerificationEntity;
 import tn.supcom.secureproof.audit.AuditEntryEntity;
 import tn.supcom.secureproof.iam.session.LoginLockEntity;
@@ -34,12 +36,14 @@ public final class JpaTestSupport implements AutoCloseable {
 
     public static final List<Class<?>> ENTITIES = List.of(
             UserEntity.class, RevokedSessionEntity.class, LoginLockEntity.class,
-            AuditEntryEntity.class, DocumentEntity.class, VerificationEntity.class);
+            AuditEntryEntity.class, DocumentEntity.class, VerificationEntity.class,
+            DistributionEntity.class, DownloadEntity.class);
 
     /** The DBA scripts, in the order they are applied in production. */
     public static final List<Path> SCRIPTS = List.of(
             Path.of("..", "db", "schema.sql"),
-            Path.of("..", "db", "002_document_protection.sql"));
+            Path.of("..", "db", "002_document_protection.sql"),
+            Path.of("..", "db", "003_distributions.sql"));
 
     public final String jdbcUrl;
     public final EntityManagerFactory emf;

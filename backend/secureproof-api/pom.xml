@@ -87,7 +87,7 @@
     </dependencies>
 
     <build>
-        <finalName>secureproof-api</finalName>
+        <finalName>secureproof-api-1.0</finalName>
         <plugins>
             <plugin>
                 <!-- after the tests, so that "mvn test" alone does not need the packaged worker -->

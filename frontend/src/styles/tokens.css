@@ -1,0 +1,33 @@
+@theme {
+  --font-sans: "Segoe UI", system-ui, sans-serif;
+  --color-brand: #0f766e;
+  --color-ink: #152328;
+  --color-canvas: #f5f7f8;
+}
+
+:root {
+  color-scheme: light;
+  --page: #f5f7f8;
+  --surface: #fff;
+  --ink: #152328;
+  --muted: #52626b;
+  --quiet: #63747d;
+  --border: #e2e8e9;
+  --border-strong: #cdd8db;
+  --brand: #0f766e;
+  --brand-hover: #115e59;
+  --brand-soft: #e9f5f2;
+  --brand-wash: #f1f9f7;
+  --green: #176345;
+  --green-soft: #e9f6ee;
+  --warning: #853f12;
+  --warning-soft: #fff5e6;
+  --danger: #a62f30;
+  --danger-soft: #fdf0ef;
+  --focus: #167d72;
+  --radius: 12px;
+  --sidebar-width: 229px;
+  --topbar-height: 66px;
+  --control-height: 39px;
+  --shadow: 0 1px 2px #172b2b06;
+}

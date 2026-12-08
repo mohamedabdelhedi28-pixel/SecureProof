@@ -29,6 +29,19 @@ secureproof/
 
 **Stack :** Java 25 · Jakarta EE 11 · WildFly 42 · JPA (Hibernate 7.4) · MySQL 8.4 LTS · React 18 + Vite
 
+### Frontend (PWA)
+
+L'application intégrée utilise l'API REST pour l'inscription, la connexion, l'import de PDF et la consultation des documents avec leur empreinte SHA-256 d'origine. La PWA propose un écran hors ligne et conserve en cache les ressources statiques de l'interface.
+
+L'atelier de développement présente les quatre rôles cibles avec des données synthétiques.
+
+| Rôle | Interfaces |
+|---|---|
+| Émetteur | Tableau de bord, documents, protection, vérification et distributions |
+| Destinataire | Copies attribuées, détail et statut d'accès |
+| Analyste de sécurité | Investigations, rapports et confiance d'attribution |
+| Administrateur | Gestion des utilisateurs et des rôles, journal d'audit |
+
 ---
 
 ## Choix de sécurité
@@ -136,6 +149,18 @@ secureproof/
 - WildFly 42 (`$JBOSS_HOME` pointant sur l'installation)
 - MySQL 8.4 LTS (ou Docker)
 
+### Lancement du frontend
+
+Depuis la racine du dépôt :
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+- [Application intégrée](http://127.0.0.1:5173/connexion) — le serveur Vite relaie `/api` vers WildFly sur `localhost:8080`.
+- [Atelier de développement](http://127.0.0.1:5173/atelier.html) — les quatre rôles sont accessibles sans API.
+
 ### Build complet
 
 ```bash
@@ -143,8 +168,7 @@ secureproof/
 # "package" est nécessaire pour embarquer le worker dans le WAR (un simple "mvn test" saute le test du processus réel)
 mvn -f backend/pom.xml clean package
 
-# Frontend (PWA)
-npm --prefix frontend install
+# Frontend (PWA, après npm ci)
 npm --prefix frontend run build
 ```
 
@@ -158,7 +182,7 @@ npm --prefix frontend run build
 ./deploy/deploy.sh prod
 ```
 
-Les scripts CLI WildFly (`deploy/default-host.cli`, `deploy/add-api.cli`) configurent Undertow, les en-têtes de sécurité et déploient le WAR `secureproof-api.war`.
+Les scripts CLI WildFly (`deploy/default-host.cli`, `deploy/add-api.cli`) configurent Undertow et les en-têtes de sécurité. Le déploiement du WAR `secureproof-api.war`, le routage de la PWA et la connexion à l'API restent à valider sur WildFly.
 
 ### Base de données (une fois par environnement, avant le premier déploiement du WAR)
 
@@ -287,3 +311,4 @@ Le workflow GitHub Actions (`.github/workflows/ci.yml`) enchaîne :
 - [Recueil des besoins](docs/recueil_des_besoins.pdf)
 - [Rapport comparatif PDFSteg / OPAC (EF-T1, EF-T2)](docs/rapport_comparatif_steganographie.md)
 - [Cahier conceptuel](docs/cahier_conceptuel.pdf)
+- [Guide du frontend](frontend/README.md)

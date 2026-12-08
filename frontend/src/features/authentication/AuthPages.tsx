@@ -85,7 +85,7 @@ export function AuthPage({ returnRoute }: { returnRoute: (role: Role, target: un
       </Field>
       <Button type="submit" className="auth-submit" icon={pending ? undefined : <ArrowRight size={17} aria-hidden="true" />}
         disabled={pending || (!canPreview && (!online || updating))}>
-        {pending ? <Loading text="Connexion…" /> : canPreview ? ‘Ouvrir l’espace de démonstration’ : ‘Se connecter’}
+        {pending ? <Loading text="Connexion…" /> : canPreview ? "Ouvrir l’espace de démonstration" : ‘Se connecter’}
       </Button>
     </form>
     <p className="auth-switch">Votre compte est créé par l’administrateur de la plateforme.</p>
@@ -104,7 +104,7 @@ export function AccessDeniedPage() {
 export function SessionExpiredPage() {
   const { state } = useLocation()
   return <ContentState topLevel icon={Clock3} title="Session expirée"
-    action={<Link className="button button-secondary" to="/connexion" state={state}>Revenir à la connexion</Link>}>
+    action={<LinkButton to="/connexion" state={state}>Revenir à la connexion</LinkButton>}>
     Connectez-vous de nouveau pour accéder à votre espace de travail.
   </ContentState>
 }

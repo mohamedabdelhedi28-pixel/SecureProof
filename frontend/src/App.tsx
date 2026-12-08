@@ -2,6 +2,7 @@ import { BrowserRouter } from 'react-router-dom'
 import { AppRoutes } from './app/router'
 import { useSessionLifecycle } from './app/useSessionLifecycle'
 import { WorkspaceProvider } from './app/workspace'
+import { logout } from './services/authApi'
 import { PwaStatus } from './pwa/PwaStatus'
 import { useAuthStore } from './store/authStore'
 import type { Identity } from './types/workspace'
@@ -16,7 +17,13 @@ function App() {
     ? { email: session.user.email, name: session.user.email, role: session.user.role }
     : null
 
-  return <WorkspaceProvider value={{ identity, sessionEnd, data: null, signOut: endSession }}>
+  function signOut() {
+    // The CSRF token is passed explicitly: the local session is closed before the answer arrives.
+    if (session) void logout(session.csrfToken, new AbortController().signal)
+    endSession()
+  }
+
+  return <WorkspaceProvider value={{ identity, sessionEnd, data: null, signOut }}>
     <PwaStatus />
     <BrowserRouter><AppRoutes key={session?.user.id ?? 'public'} /></BrowserRouter>
   </WorkspaceProvider>

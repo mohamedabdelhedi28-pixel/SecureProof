@@ -30,7 +30,7 @@ public class CsrfFilter implements ContainerRequestFilter {
     public static final String ALLOWED_ORIGINS_SETTING = "secureproof.cors.allowed-origins";
 
     private static final List<String> PROD_DEFAULT_ORIGINS =
-            List.of("https://secureproof.local", "https://www.secureproof.local");
+            List.of("https://secureproof.me", "https://www.secureproof.me");
     private static final List<String> DEV_DEFAULT_ORIGINS =
             List.of("http://localhost:5173", "https://localhost:5173",
                     "https://secureproof.local", "https://www.secureproof.local");

@@ -1,4 +1,4 @@
-export const trustedApiOrigins = ['https://api.secureproof.local', 'https://api.secureproof.tn'] as const
+export const trustedApiOrigins = ['https://api.secureproof.local', 'https://api.secureproof.me'] as const
 const apiOrigins = new Set<string>(trustedApiOrigins)
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]'])
 

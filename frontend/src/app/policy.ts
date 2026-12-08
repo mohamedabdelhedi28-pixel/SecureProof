@@ -9,19 +9,18 @@ type Policy = {
 
 export const policy = {
   dashboard: {
-    roles: ['EMETTEUR', 'DESTINATAIRE', 'ANALYSTE', 'ADMIN', 'SUBMITTER', 'VERIFIER'],
+    roles: ['EMETTEUR', 'DESTINATAIRE', 'ANALYSTE', 'ADMIN'],
     nav: { label: 'Tableau de bord', to: '/tableau-de-bord', icon: LayoutDashboard },
   },
   documents: {
     roles: ['EMETTEUR'],
-    currentRoles: ['ADMIN', 'SUBMITTER'],
+    currentRoles: ['ADMIN'],
     nav: { label: 'Mes documents', to: '/documents', icon: Files },
   },
-  documentDetail: { roles: ['EMETTEUR'], currentRoles: ['ADMIN', 'SUBMITTER', 'VERIFIER'] },
+  documentDetail: { roles: ['EMETTEUR'], currentRoles: ['ADMIN'] },
   protection: { roles: ['EMETTEUR'] },
   verification: {
     roles: ['EMETTEUR'],
-    currentRoles: ['SUBMITTER'],
     nav: { label: 'Vérification d’intégrité', to: '/verification', icon: FileCheck2 },
   },
   distributions: {
@@ -62,5 +61,5 @@ export function navigationFor(role: Role, preview: boolean) {
 }
 
 export function startRoute(role: Role) {
-  return role === 'EMETTEUR' || role === 'SUBMITTER' ? '/documents' : '/tableau-de-bord'
+  return role === 'EMETTEUR' ? '/documents' : '/tableau-de-bord'
 }

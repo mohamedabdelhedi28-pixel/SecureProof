@@ -14,5 +14,6 @@ export const useAuthStore = create<AuthState>((set) => ({
   sessionEnd: null,
   startSession: (session) => set({ session, sessionEnd: null }),
   endSession: () => set({ session: null, sessionEnd: 'logout' }),
-  expireSession: () => set({ session: null, sessionEnd: 'expired' }),
+  // A 401 without an open session (visitor, wrong password) is not an expiry.
+  expireSession: () => set((state) => (state.session ? { session: null, sessionEnd: 'expired' } : state)),
 }))

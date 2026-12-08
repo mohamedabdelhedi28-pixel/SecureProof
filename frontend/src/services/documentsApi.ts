@@ -11,22 +11,25 @@ const instant = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/
 function parseDocument(value: unknown): DocumentDto {
   const data = jsonObject(value)
   if (!data) throw new ApiError('protocol')
-  const { id, filename, sha256, sizeBytes, uploadedAt } = data
+  const { id, filename, sha256, sizeBytes, uploadedAt, protectedSha256 } = data
   if (typeof id !== 'string' || !uuid.test(id) || typeof filename !== 'string' ||
     typeof sha256 !== 'string' || !hash.test(sha256) ||
     typeof sizeBytes !== 'number' || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 5 || sizeBytes > maxPdfBytes ||
     typeof uploadedAt !== 'string' || !instant.test(uploadedAt) || !Number.isFinite(Date.parse(uploadedAt))) {
     throw new ApiError('protocol')
   }
-  return { id, filename, sha256, sizeBytes, uploadedAt }
+  if (protectedSha256 !== undefined && (typeof protectedSha256 !== 'string' || !hash.test(protectedSha256))) {
+    throw new ApiError('protocol')
+  }
+  return { id, filename, sha256, sizeBytes, uploadedAt, protectedSha256 }
 }
 
-function toRecord({ id, filename, sha256, sizeBytes, uploadedAt }: DocumentDto): DocumentRecord {
-  return { id, name: filename, originalHash: sha256, size: sizeBytes, date: uploadedAt, status: 'registered' }
+function toRecord({ id, filename, sha256, sizeBytes, uploadedAt, protectedSha256 }: DocumentDto): DocumentRecord {
+  return { id, name: filename, originalHash: sha256, size: sizeBytes, date: uploadedAt, status: protectedSha256 ? 'protected' : 'registered', protectedHash: protectedSha256 }
 }
 
 export async function listDocuments(signal: AbortSignal): Promise<DocumentRecord[]> {
-  const data = await requestJson({ path: '/documents', method: 'GET', status: 200, authenticated: true, signal })
+  const data = await requestJson({ path: '/documents', method: 'GET', status: 200, signal })
   if (!Array.isArray(data)) throw new ApiError('protocol')
   const documents = data.map((document) => toRecord(parseDocument(document)))
   if (new Set(documents.map(({ id }) => id)).size !== documents.length) throw new ApiError('protocol')
@@ -36,7 +39,7 @@ export async function listDocuments(signal: AbortSignal): Promise<DocumentRecord
 export async function getDocument(id: string, signal: AbortSignal): Promise<DocumentRecord> {
   if (!uuid.test(id)) throw new ApiError('http', 404)
   const data = await requestJson({
-    path: `/documents/${encodeURIComponent(id)}`, method: 'GET', status: 200, authenticated: true, signal,
+    path: `/documents/${encodeURIComponent(id)}`, method: 'GET', status: 200, signal,
   })
   const document = parseDocument(data)
   if (document.id.toLowerCase() !== id.toLowerCase()) throw new ApiError('protocol')
@@ -52,7 +55,6 @@ export async function uploadDocument(file: File, signal: AbortSignal, onProgress
     path: '/documents',
     method: 'POST',
     status: 201,
-    authenticated: true,
     signal,
     body: file,
     binary: true,

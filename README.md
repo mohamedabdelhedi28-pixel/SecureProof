@@ -266,7 +266,7 @@ Par défaut l'application est en mode **prod** : si un secret manque, le déploi
 | `secureproof.paseto.seed` | `SECUREPROOF_PASETO_SEED` | 32 octets base64 (`openssl rand -base64 32`) — signe les sessions. Fixe : la changer déconnecte tout le monde |
 | `secureproof.audit.hmac-key` | `SECUREPROOF_AUDIT_HMAC_KEY` | 32 octets base64 — chaîne d'audit. **Ne jamais la changer** : le journal existant deviendrait invérifiable |
 | `secureproof.admin.email` / `secureproof.admin.password` | `SECUREPROOF_ADMIN_EMAIL` / `…_PASSWORD` | Administrateur initial, créé au démarrage s'il n'existe pas (un compte existant n'est jamais modifié) |
-| `secureproof.cors.allowed-origins` | `SECUREPROOF_CORS_ALLOWED_ORIGINS` | Origines autorisées pour les requêtes modifiant l'état (défaut : `https://secureproof.local,https://www.secureproof.local`) |
+| `secureproof.cors.allowed-origins` | `SECUREPROOF_CORS_ALLOWED_ORIGINS` | Origines autorisées pour les requêtes modifiant l'état (défaut : `https://secureproof.me,https://www.secureproof.me`) |
 | `secureproof.storage.dir` | `SECUREPROOF_STORAGE_DIR` | Stockage privé des PDF (défaut : `${jboss.server.data.dir}/secureproof/documents`) |
 | `secureproof.audit.anchor-file` | `SECUREPROOF_AUDIT_ANCHOR_FILE` | Fichier d'ancrage quotidien, sur un emplacement indépendant |
 | `secureproof.integrity.hmac-key.v1`, `.v2`… | `SECUREPROOF_INTEGRITY_HMAC_KEY_V1`… | 32 octets base64 — HMAC des associations document/UUID/hashes. **Différente** de la clé d'audit. Rotation (tous les 90 jours) : ajouter `.v<N+1>`, passer la version courante à N+1 ; ne jamais retirer une ancienne version |

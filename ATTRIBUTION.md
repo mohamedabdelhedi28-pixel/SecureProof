@@ -56,7 +56,6 @@ L'utilisation de l'IA est limitée à l'assistance à la réflexion, à la relec
 | Sprint 3 — Backend distribution (phase 4) | Claude Opus 5.5, Claude Sonnet 5.5 | 35% | Watermark DCT et fingerprint QIM dans le worker isolé, distribution par destinataire (EF-11..16), HMAC des associations fingerprint/destinataire (EF-T3), migration `003_distributions.sql`, endpoints de distribution, téléchargement et révocation, mesures de robustesse EF-T2. Vérifié par les tests unitaires et par des scénarios de bout en bout sur WildFly 42 + MySQL 8.4. |
 | Sprint 3 — Backend investigation (phase 5) | Claude Sonnet 5.5 | _à compléter_ | Analyse d'un PDF suspect, classement confirmé / probable / non concluant (EF-17, SEC-NR-03), rapport PDF scellé (EF-T4, SEC-NR-02), historique, migration `004_analyses.sql`, restriction du fingerprint à l'analyste et à l'admin (SEC-AUTHZ-05). Vérifié par les tests unitaires et par des scénarios de bout en bout sur WildFly 42 + MySQL 8.4. |
 | Développement Frontend | ChatGPT (GPT-6) | 60 % | Implémentation de l'interface, intégration API, tests navigateur locaux et documentation. |
-| Moteur de Dissimulation | Non utilisé | 0 % | — |
 
 ### 3.2. Prompts clés — Sprint 2
 

@@ -10,7 +10,7 @@ import { apiErrorMessage, normalizeApiError } from '../../services/apiError'
 import { useAuthStore } from '../../store/authStore'
 import type { Role } from '../../types/workspace'
 
-export function AuthPage({ register = false, returnRoute }: { register?: boolean; returnRoute: (role: Role, target: unknown) => string }) {
+export function AuthPage({ returnRoute }: { returnRoute: (role: Role, target: unknown) => string }) {
   const { identity, preview } = useWorkspace()
   const canPreview = import.meta.env.DEV && !!preview
   const online = useOnline()
@@ -20,8 +20,7 @@ export function AuthPage({ register = false, returnRoute }: { register?: boolean
   const navigate = useNavigate()
   const request = useRef<AbortController | null>(null)
   const [visible, setVisible] = useState(false)
-  const [confirmationError, setConfirmationError] = useState('')
-  const [serverError, setServerError] = useState('')
+  const [serverError, setServerError] = useState(‘’)
   const [pending, setPending] = useState(false)
 
   useEffect(() => () => request.current?.abort(), [])
@@ -33,16 +32,10 @@ export function AuthPage({ register = false, returnRoute }: { register?: boolean
     event.preventDefault()
     if (request.current || (!canPreview && !navigator.onLine)) return
     const fields = new FormData(event.currentTarget)
-    if (register && fields.get('password') !== fields.get('confirmation')) {
-      setConfirmationError('Les mots de passe doivent être identiques.')
-      event.currentTarget.querySelector<HTMLInputElement>('#confirmation')?.focus()
-      return
-    }
-    setConfirmationError('')
-    setServerError('')
+    setServerError(‘’)
     if (import.meta.env.DEV && preview) {
-      preview.openWorkspace(register ? 'EMETTEUR' : undefined)
-      navigate('/tableau-de-bord', { replace: true })
+      preview.openWorkspace(undefined)
+      navigate(‘/tableau-de-bord’, { replace: true })
       return
     }
 
@@ -53,15 +46,15 @@ export function AuthPage({ register = false, returnRoute }: { register?: boolean
     setPending(true)
     try {
       const session = await authenticate({
-        email: String(fields.get('email')).trim(),
-        password: String(fields.get('password')),
-      }, register, controller.signal)
+        email: String(fields.get(‘email’)).trim(),
+        password: String(fields.get(‘password’)),
+      }, controller.signal)
       if (controller.signal.aborted) return
       const destination = returnRoute(session.identity.role, returnPath)
       startSession(session)
       navigate(destination, { replace: true })
     } catch (cause) {
-      if (!controller.signal.aborted) setServerError(apiErrorMessage(normalizeApiError(cause), register ? 'register' : 'login'))
+      if (!controller.signal.aborted) setServerError(apiErrorMessage(normalizeApiError(cause), ‘login’))
     } finally {
       finish()
       if (request.current === controller) request.current = null
@@ -71,8 +64,8 @@ export function AuthPage({ register = false, returnRoute }: { register?: boolean
 
   return <div className="auth-form-wrap">
     <div className="auth-heading">
-      <h1>{register ? 'Créer un compte' : 'Connexion'}</h1>
-      <p>{register ? 'Inscription d’un émetteur pour la démonstration.' : 'Accédez à votre espace de travail SecureProof.'}</p>
+      <h1>Connexion</h1>
+      <p>Accédez à votre espace de travail SecureProof.</p>
     </div>
     {canPreview && <Notice title="Aperçu de développement">Utilisez uniquement des identifiants fictifs. Les champs restent dans ce formulaire.</Notice>}
     {serverError && <Notice tone="error">{serverError}</Notice>}
@@ -82,27 +75,20 @@ export function AuthPage({ register = false, returnRoute }: { register?: boolean
       </Field>
       <Field label="Mot de passe" id="password">
         <div className="password-control">
-          <input className="control" type={visible ? 'text' : 'password'} id="password" name="password"
-            autoComplete={register ? 'new-password' : 'current-password'} minLength={register ? 12 : undefined}
-            placeholder="Saisissez votre mot de passe" readOnly={pending} required />
-          <Button variant="ghost" className="icon-button" aria-label={visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+          <input className="control" type={visible ? ‘text’ : ‘password’} id="password" name="password"
+            autoComplete="current-password" placeholder="Saisissez votre mot de passe" readOnly={pending} required />
+          <Button variant="ghost" className="icon-button" aria-label={visible ? ‘Masquer le mot de passe’ : ‘Afficher le mot de passe’}
             aria-pressed={visible} onClick={() => setVisible(!visible)}>
             {visible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
           </Button>
         </div>
       </Field>
-      {register && <Field label="Confirmer le mot de passe" id="confirmation" error={confirmationError}>
-        <input className="control" type={visible ? 'text' : 'password'} id="confirmation" name="confirmation" autoComplete="new-password"
-          aria-invalid={!!confirmationError} aria-describedby={confirmationError ? 'confirmation-error' : undefined}
-          onChange={() => setConfirmationError('')} readOnly={pending} required />
-      </Field>}
       <Button type="submit" className="auth-submit" icon={pending ? undefined : <ArrowRight size={17} aria-hidden="true" />}
         disabled={pending || (!canPreview && (!online || updating))}>
-        {pending ? <Loading text={register ? 'Inscription…' : 'Connexion…'} />
-          : canPreview ? (register ? 'Essayer l’inscription' : 'Ouvrir l’espace de démonstration') : (register ? 'Créer le compte' : 'Se connecter')}
+        {pending ? <Loading text="Connexion…" /> : canPreview ? ‘Ouvrir l’espace de démonstration’ : ‘Se connecter’}
       </Button>
     </form>
-    <p className="auth-switch">Votre compte est créé par l'administrateur de la plateforme.</p>
+    <p className="auth-switch">Votre compte est créé par l’administrateur de la plateforme.</p>
     {import.meta.env.DEV && !preview && <a className="preview-entry" href="/atelier.html"><FlaskConical size={17} aria-hidden="true" />Ouvrir l’aperçu de développement<ArrowRight size={16} aria-hidden="true" /></a>}
   </div>
 }

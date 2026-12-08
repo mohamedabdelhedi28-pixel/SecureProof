@@ -83,7 +83,7 @@ export function AppRoutes() {
     <Routes>
       <Route path="/" element={<Home />} />
       <Route element={<PublicLayout />}>
-        <Route path="/connexion" element={<AuthPage key="login" returnRoute={returnRoute} />} />
+        <Route path="/connexion" element={<AuthPage returnRoute={returnRoute} />} />
         <Route path="/inscription" element={<Navigate to="/connexion" replace />} />
         <Route path="/session-expiree" element={<SessionExpiredPage />} />
         <Route path="/acces-refuse" element={<AccessDeniedPage />} />

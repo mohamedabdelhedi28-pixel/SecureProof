@@ -30,17 +30,15 @@ function readToken(response: TokenResponse): BearerSession {
   return { token: response.token, issuedAt: iat * 1000, expiresAt: exp * 1000, id: jti, identity: { role, email, name: email } }
 }
 
-export async function authenticate(credentials: Credentials, register: boolean, signal: AbortSignal): Promise<BearerSession> {
+export async function authenticate(credentials: Credentials, signal: AbortSignal): Promise<BearerSession> {
   const data = await requestJson({
-    path: register ? '/auth/register' : '/auth/login',
+    path: '/auth/login',
     method: 'POST',
-    status: register ? 201 : 200,
+    status: 200,
     body: credentials,
     signal,
   })
   const response = jsonObject(data)
   if (typeof response?.token !== 'string') throw new ApiError('protocol')
-  const session = readToken({ token: response.token })
-  if (register && session.identity.role !== 'SUBMITTER') throw new ApiError('protocol')
-  return session
+  return readToken({ token: response.token })
 }

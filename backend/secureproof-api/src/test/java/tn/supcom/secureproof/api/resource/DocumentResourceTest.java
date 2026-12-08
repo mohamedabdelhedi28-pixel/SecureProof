@@ -38,4 +38,12 @@ class DocumentResourceTest {
         assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 DocumentResource.sha256Hex(new byte[0]));
     }
+
+    @Test
+    void contentDisposition_hasAsciiFallbackAndExactUtf8Name() {
+        assertEquals("attachment; filename=\"rapport.pdf\"; filename*=UTF-8''rapport.pdf",
+                DocumentResource.contentDisposition("rapport.pdf"));
+        assertEquals("attachment; filename=\"contrat __t_.pdf\"; filename*=UTF-8''contrat%20%F0%9F%94%92%C3%A9t%C3%A9.pdf",
+                DocumentResource.contentDisposition("contrat 🔒été.pdf"));
+    }
 }

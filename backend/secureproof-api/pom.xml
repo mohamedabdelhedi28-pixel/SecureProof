@@ -24,6 +24,24 @@
             <artifactId>secureproof-pdf-engine</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!--
+          The isolated PDF worker: NOT on the application classpath (provided, no transitive
+          dependency, so PDFBox never enters WildFly). Declared only so that the reactor builds
+          it first; its self-contained jar is copied into WEB-INF/classes/engine/ below and
+          started as a separate process (SEC-DOC-09).
+        -->
+        <dependency>
+            <groupId>tn.supcom.secureproof</groupId>
+            <artifactId>secureproof-pdf-worker</artifactId>
+            <version>${project.version}</version>
+            <scope>provided</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
         <dependency>
             <groupId>tn.supcom.secureproof</groupId>
             <artifactId>secureproof-iam</artifactId>
@@ -71,6 +89,41 @@
     <build>
         <finalName>secureproof-api</finalName>
         <plugins>
+            <plugin>
+                <!-- after the tests, so that "mvn test" alone does not need the packaged worker -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.8.1</version>
+                <executions>
+                    <execution>
+                        <id>embed-pdf-worker</id>
+                        <phase>prepare-package</phase>
+                        <goals><goal>copy</goal></goals>
+                        <configuration>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>tn.supcom.secureproof</groupId>
+                                    <artifactId>secureproof-pdf-worker</artifactId>
+                                    <version>${project.version}</version>
+                                    <type>jar</type>
+                                    <outputDirectory>${project.build.outputDirectory}/engine</outputDirectory>
+                                    <destFileName>secureproof-pdf-worker.jar</destFileName>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <!-- ProcessPdfEngineTest starts the real worker when it has been packaged -->
+                        <secureproof.test.worker-jar>${project.basedir}/../secureproof-pdf-worker/target/secureproof-pdf-worker.jar</secureproof.test.worker-jar>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-war-plugin</artifactId>

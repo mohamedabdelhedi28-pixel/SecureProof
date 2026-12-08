@@ -83,6 +83,7 @@ public class GlobalExceptionMapper implements ExceptionMapper<Throwable> {
 
     private static String reason(int status) {
         if (status == 429) return "Too Many Requests";
+        if (status == 422) return "Unprocessable Content";
         Response.Status s = Response.Status.fromStatusCode(status);
         return s != null ? s.getReasonPhrase() : "Error";
     }

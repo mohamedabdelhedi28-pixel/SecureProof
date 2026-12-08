@@ -13,6 +13,9 @@ public interface DocumentRepository {
 
     Optional<DocumentRecord> findById(String id);
 
+    /** The document whose protected version carries this hidden identifier (verification). */
+    Optional<DocumentRecord> findByEmbeddedId(String embeddedId);
+
     /** Newest first. */
     List<DocumentRecord> findByOwner(String ownerId);
 

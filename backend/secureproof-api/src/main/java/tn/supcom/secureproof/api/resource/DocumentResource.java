@@ -14,6 +14,8 @@ import tn.supcom.secureproof.api.storage.Filenames;
 import tn.supcom.secureproof.api.storage.PdfStorage;
 import tn.supcom.secureproof.api.store.DocumentRecord;
 import tn.supcom.secureproof.api.store.DocumentRepository;
+import tn.supcom.secureproof.api.store.VerificationRepository;
+import tn.supcom.secureproof.api.integrity.DocumentProtectionService;
 import tn.supcom.secureproof.audit.AuditContext;
 import tn.supcom.secureproof.audit.AuditEventType;
 import tn.supcom.secureproof.audit.ChainedAuditService;
@@ -28,15 +30,12 @@ import tn.supcom.secureproof.iam.session.CurrentSession;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-import java.util.HexFormat;
-import java.util.UUID;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 
 /**
- * Document import and metadata (cahier des charges §2.2.2).
+ * Document import, protection and metadata (cahier des charges §2.2.2, EF-01..07).
+ * Verification of a submitted file: {@link VerificationResource}.
  *
  * Every endpoint checks the role (annotation) and, for a given id, the ownership
  * (OwnershipGuard — a foreign document answers 404 exactly like a missing one).
@@ -49,6 +48,8 @@ public class DocumentResource {
     static final long MAX_BYTES = PdfMagicBytesValidator.MAX_PDF_SIZE_BYTES;
 
     @Inject DocumentRepository store;
+    @Inject VerificationRepository verifications;
+    @Inject DocumentProtectionService protection;
     @Inject PdfStorage storage;
     @Inject RateLimits rateLimits;
     @Inject ChainedAuditService audit;
@@ -83,13 +84,17 @@ public class DocumentResource {
             throw ProblemException.unsupportedMediaType("The file is not a PDF document");
         }
 
-        String sha256 = sha256Hex(content);
-        String storageKey = storage.store(content);
-        DocumentRecord doc = new DocumentRecord(UUID.randomUUID().toString(), actor, filename, sha256,
-                content.length, storageKey, Instant.now().truncatedTo(ChronoUnit.MICROS));
-        store.save(doc);
+        DocumentRecord doc;
+        try {
+            doc = protection.importDocument(actor, filename, content);
+        } catch (RuntimeException e) {
+            throw EngineErrors.handle(e, audit, AuditEventType.DOCUMENT_UPLOAD, ctx, "Import of " + filename);
+        }
+        DocumentRecord.Protection p = doc.protection();
         audit.record(AuditEventType.DOCUMENT_UPLOAD, ctx, "SUCCESS",
-                "Imported " + doc.id() + " (" + filename + ", " + content.length + " bytes, sha256=" + sha256 + ")");
+                "Imported and protected " + doc.id() + " (" + filename + ", " + content.length
+                        + " bytes, sha256=" + doc.originalSha256() + ", protected sha256=" + p.protectedSha256()
+                        + ", techniques=" + p.techniques() + ", key v" + p.hmacKeyVersion() + ")");
 
         return Response.created(UriBuilder.fromPath("/documents/{id}").build(doc.id()))
                 .entity(toDto(doc))
@@ -112,20 +117,41 @@ public class DocumentResource {
     }
 
     /**
-     * Integrity reference recorded at import. The full verification of a submitted file
-     * (extract hidden UUID, check HMAC, compare SHA-256) comes with the PDF engine (phase 3).
+     * The protected version, the only one meant to be distributed (EF-07). The original is
+     * kept server-side as evidence and is never served.
      */
     @GET
-    @Path("/{id}/verify")
+    @Path("/{id}/protected")
     @RolesAllowed({Roles.EMETTEUR, Roles.ADMIN})
-    public Response verify(@PathParam("id") String id) {
+    @Produces("application/pdf")
+    public Response downloadProtected(@PathParam("id") String id) {
         DocumentRecord doc = loadAuthorized(id);
-        audit.record(AuditEventType.DOCUMENT_VERIFY_SUCCESS, AuditContext.from(requestMetadata), "SUCCESS",
-                "Integrity reference read for " + doc.id());
-        JsonObject result = Json.createObjectBuilder(toDto(doc))
-                .add("integrityStatus", "REGISTERED")
+        if (doc.protection() == null) {
+            throw ProblemException.conflict("This document was imported before protection existed");
+        }
+        byte[] pdf = storage.read(doc.protection().protectedStorageKey());
+        audit.record(AuditEventType.DOCUMENT_DOWNLOAD, AuditContext.from(requestMetadata), "SUCCESS",
+                "Downloaded protected version of " + doc.id());
+        return Response.ok(pdf, "application/pdf")
+                .header("Content-Disposition", contentDisposition(doc.filename()))
+                .header("Cache-Control", "no-store")
                 .build();
-        return Response.ok(result).build();
+    }
+
+    /** Verification history of one document (EF-10), newest first. */
+    @GET
+    @Path("/{id}/verifications")
+    @RolesAllowed({Roles.EMETTEUR, Roles.ADMIN})
+    public Response verificationHistory(@PathParam("id") String id) {
+        DocumentRecord doc = loadAuthorized(id);
+        var arr = Json.createArrayBuilder();
+        verifications.findByDocument(doc.id()).forEach(v -> arr.add(Json.createObjectBuilder()
+                .add("id", v.id())
+                .add("status", v.status().name())
+                .add("submittedSha256", v.submittedSha256())
+                .add("performedBy", v.performedBy())
+                .add("verifiedAt", v.verifiedAt().toString())));
+        return Response.ok(arr.build()).build();
     }
 
     @DELETE
@@ -135,6 +161,7 @@ public class DocumentResource {
         DocumentRecord doc = loadAuthorized(id);
         store.delete(doc.id());
         storage.delete(doc.storageKey());
+        if (doc.protection() != null) storage.delete(doc.protection().protectedStorageKey());
         audit.record(AuditEventType.DOCUMENT_DELETE, AuditContext.from(requestMetadata), "SUCCESS",
                 "Deleted " + doc.id() + " (" + doc.filename() + ", sha256=" + doc.originalSha256() + ")");
         return Response.noContent().build();
@@ -169,20 +196,33 @@ public class DocumentResource {
     }
 
     static String sha256Hex(byte[] content) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
+        return DocumentProtectionService.sha256Hex(content);
     }
 
-    private static JsonObject toDto(DocumentRecord doc) {
-        return Json.createObjectBuilder()
+    /**
+     * RFC 6266 / RFC 5987: an ASCII fallback plus the exact UTF-8 name. The name was already
+     * sanitized at import (no quotes, no control characters), so no header injection.
+     */
+    static String contentDisposition(String filename) {
+        StringBuilder ascii = new StringBuilder();
+        filename.codePoints().forEach(c -> ascii.append(c >= 0x20 && c < 0x7f && c != '"' && c != '\\' ? (char) c : '_'));
+        String encoded = URLEncoder.encode(filename, StandardCharsets.UTF_8).replace("+", "%20");
+        return "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + encoded;
+    }
+
+    static JsonObject toDto(DocumentRecord doc) {
+        var b = Json.createObjectBuilder()
                 .add("id", doc.id())
                 .add("filename", doc.filename())
                 .add("sha256", doc.originalSha256())
                 .add("sizeBytes", doc.sizeBytes())
                 .add("uploadedAt", doc.uploadedAt().toString())
-                .build();
+                .add("protected", doc.protection() != null);
+        if (doc.protection() != null) {
+            var techniques = Json.createArrayBuilder();
+            DocumentProtectionService.techniqueList(doc.protection().techniques()).forEach(techniques::add);
+            b.add("protectedSha256", doc.protection().protectedSha256()).add("techniques", techniques);
+        }
+        return b.build();
     }
 }

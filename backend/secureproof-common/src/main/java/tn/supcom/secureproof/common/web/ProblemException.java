@@ -73,6 +73,16 @@ public class ProblemException extends WebApplicationException {
         return new ProblemException(Response.Status.UNSUPPORTED_MEDIA_TYPE, "unsupported-media-type", detail);
     }
 
+    /** The request is well-formed but its content is refused (e.g. a dangerous PDF). */
+    public static ProblemException unprocessable(String slug, String detail) {
+        return new ProblemException(422, slug, detail, 0);
+    }
+
+    /** Temporary overload (SEC-RES-02): the client may retry after the given delay. */
+    public static ProblemException serviceUnavailable(String detail, long retryAfterSeconds) {
+        return new ProblemException(503, "service-unavailable", detail, Math.max(1, retryAfterSeconds));
+    }
+
     public static ProblemException tooManyRequests(long retryAfterSeconds) {
         return new ProblemException(429, "too-many-requests",
                 "Too many requests. Retry later.", Math.max(1, retryAfterSeconds));

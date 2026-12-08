@@ -17,12 +17,13 @@ Plateforme de protection et de traçabilité de documents PDF par stéganographi
 ```
 secureproof/
 ├── backend/                       (Maven multi-modules)
-│   ├── db/                        Scripts SQL MySQL : schema.sql, mysql-security.sql (droits + triggers)
+│   ├── db/                        Scripts SQL MySQL : schema.sql (001), 002_document_protection.sql, mysql-security.sql (droits + triggers)
 │   ├── secureproof-common/        JAR — configuration, chargement des secrets, erreurs RFC 9457, rate limiting
-│   ├── secureproof-pdf-engine/    JAR — validation des fichiers PDF (magic bytes, taille)
+│   ├── secureproof-pdf-engine/    JAR — contrat avec le worker PDF (protocole, magic bytes, taille) — sans dépendance
+│   ├── secureproof-pdf-worker/    JAR autonome — PDFBox : validation, stéganographie PDFSteg + OPAC (processus isolé)
 │   ├── secureproof-iam/           JAR — authentification PASETO v4.public + hachage Argon2id
 │   ├── secureproof-audit/         JAR — journal d'audit append-only avec chaînage HMAC-SHA256
-│   └── secureproof-api/           WAR — ressources JAX-RS, gestion d'erreurs RFC 9457, persistence.xml
+│   └── secureproof-api/           WAR — ressources JAX-RS, lancement du worker, HMAC d'intégrité, persistence.xml
 └── frontend/                      React 18 + TypeScript + Vite (PWA/SPA)
 ```
 
@@ -49,7 +50,7 @@ secureproof/
 - **`OwnershipGuard.requireOwnerOrAdmin()`** (I-01) : contrôle d'appartenance de chaque objet ; une ressource d'un autre utilisateur répond **404**, comme une ressource inexistante.
 - Rôles du cahier des charges : `ADMIN`, `EMETTEUR`, `DESTINATAIRE`, `ANALYSTE`. Pas d'inscription publique : l'administrateur crée les comptes.
 - Opérations sensibles (changement de rôle, désactivation) : connexion de moins de 10 min exigée.
-- **Limitation de débit** (D-02) : 100 requêtes/min/IP et 5 imports/min/utilisateur → `429` + `Retry-After`.
+- **Limitation de débit** (D-02) : 100 requêtes/min/IP, 5 imports/min et 10 vérifications/min par utilisateur → `429` + `Retry-After`.
 
 ### Journal d'audit (secureproof-audit)
 - **Append-only, à trois niveaux** : l'application n'a aucune méthode de modification ; le compte MySQL n'a que `SELECT, INSERT` sur `audit_log` ; des triggers refusent `UPDATE`/`DELETE` même à un compte privilégié.
@@ -75,9 +76,31 @@ secureproof/
 - Format **RFC 9457 Problem Details** (`application/problem+json`) avec `type`, `title`, `status`, `detail`, `instance`.
 - Aucune stack trace, requête SQL, chemin interne ou indice d'énumération n'est renvoyé au client.
 
-### Validation des fichiers PDF
-- Vérification des magic bytes `%PDF-` et limitation de taille à 20 Mio, lecture bornée (pas d'épuisement mémoire).
-- Calcul SHA-256 de l'original ; stockage privé sous un nom UUID aléatoire, hors racine web (I-02). Le nom fourni par l'utilisateur n'est qu'une métadonnée nettoyée.
+### Traitement des PDF (moteur isolé, SEC-DOC-01..09)
+- Avant tout traitement : lecture bornée, magic bytes `%PDF-`, 20 Mio maximum.
+- **Processus séparé** (SEC-DOC-09) : chaque import ou vérification lance une JVM neuve (`secureproof-pdf-worker.jar`, embarqué dans le WAR). PDFBox n'est jamais chargé dans WildFly : un PDF piégé qui ferait planter ou exploiterait le parseur n'atteint ni la mémoire, ni les clés, ni la base de l'application.
+  - Limites : tas de 512 Mio (≈ 720 Mio au total), délai de 30 s puis arrêt forcé, sortie sur `OutOfMemoryError`.
+  - **Environnement vidé** : aucun secret hérité. Répertoire de travail privé, supprimé ensuite ; connexions réseau envoyées vers un proxy fermé.
+  - En production Linux, `secureproof.engine.command-prefix` permet d'ajouter un bac à sable OS (`systemd-run … -p MemoryMax=768M -p IPAddressDeny=any` ou `unshare --net`).
+- **Concurrence bornée** (SEC-RES-02) : 2 traitements simultanés et 20 en attente ; au-delà, `503` avec `Retry-After`.
+- **Validation structurelle** (SEC-DOC-02/03) : PDF chiffré, malformé, de plus de 200 pages ou trop complexe refusé. Le refus est aussi déclenché par la présence de JavaScript (même imbriqué dans une annotation), de fichiers embarqués, d'actions Launch, SubmitForm, ImportData, RichMedia… ou d'un formulaire XFA. Résultat : `422` `pdf-rejected` avec la raison. Les PDF soumis en vérification subissent les mêmes contrôles (SEC-DOC-05).
+- La sortie du worker est traitée comme **non fiable** : clés et valeurs attendues uniquement, cohérence avec le code de sortie, taille plafonnée. En cas de doute, c'est un échec, jamais un succès.
+- Stockage privé sous un nom UUID aléatoire, hors racine web (I-02). Le nom fourni par l'utilisateur n'est qu'une métadonnée nettoyée.
+
+### Protection et vérification d'intégrité (EF-05..10, SEC-INT-01..04)
+- **Import** : SHA-256 de l'original → UUID v4 (`SecureRandom`) caché par **PDFSteg** et **OPAC** → SHA-256 de la version protégée → **HMAC-SHA-256 de l'association** (document, UUID, deux hashes), clé d'intégrité **versionnée** et distincte de la clé d'audit. Le worker ne voit jamais de clé.
+  - Le worker relit le fichier produit : une technique ne compte que si l'UUID en est ré-extrait.
+  - Si aucune technique ne s'applique, le document est refusé (`NO_CAPACITY`).
+- L'UUID caché n'est jamais renvoyé par l'API. Seule la version **protégée** est téléchargeable ; l'original reste au serveur comme preuve.
+- **Vérification** : exactement 4 résultats.
+  - `INTACT` : UUID extrait, référence authentique (HMAC valide), SHA-256 identique au fichier livré.
+  - `MODIFIED` : UUID extrait et référence authentique, mais fichier changé, ou deux identifiants différents.
+  - `UNKNOWN_ID` : aucune référence authentique pour cet UUID.
+  - `NOT_EXTRACTABLE` : aucun UUID.
+  - Jamais « intègre » sans extraction réussie. Une référence dont le HMAC est faux (falsification en base) donne `UNKNOWN_ID` + alerte d'audit `SECURITY_ALERT` (SEC-AUD-04).
+- L'historique des vérifications est **append-only** (droits `SELECT, INSERT` + triggers) et survit à la suppression du document.
+- Un émetteur qui vérifie le fichier d'un autre émetteur n'apprend que le statut ; le document n'est révélé qu'au propriétaire, à l'admin et à l'analyste.
+- Choix et mesures des techniques : [rapport comparatif](docs/rapport_comparatif_steganographie.md).
 
 ### Infrastructure WildFly
 - TLS 1.3 strict, en-têtes CSP / HSTS / X-Frame-Options via scripts CLI Undertow.
@@ -98,7 +121,8 @@ secureproof/
 ### Build complet
 
 ```bash
-# Backend (compile + tests unitaires + test d'architecture + tests JPA sur H2 avec le vrai schema.sql)
+# Backend (compile + tests unitaires + test d'architecture + tests JPA sur H2 + worker PDF)
+# "package" est nécessaire pour embarquer le worker dans le WAR (un simple "mvn test" saute le test du processus réel)
 mvn -f backend/pom.xml clean package
 
 # Frontend (PWA)
@@ -121,11 +145,13 @@ Les scripts CLI WildFly (`deploy/default-host.cli`, `deploy/add-api.cli`) config
 ### Base de données (une fois par environnement, avant le premier déploiement du WAR)
 
 ```bash
-# 1. DBA : schéma, compte applicatif, droits et triggers
+# 1. DBA : schéma, migrations dans l'ordre, compte applicatif, droits et triggers
 mysql -u root -p -e "CREATE DATABASE secureproof"
 mysql -u root -p secureproof < backend/db/schema.sql
+mysql -u root -p secureproof < backend/db/002_document_protection.sql
 mysql -u root -p -e "CREATE USER 'secureproof_app'@'%' IDENTIFIED BY '<mot de passe fort>' REQUIRE SSL"
 mysql -u root -p < backend/db/mysql-security.sql
+# Base existante (phase 2) : appliquer seulement 002_document_protection.sql puis relancer mysql-security.sql
 
 # 2. Environnement de WildFly (secret store ou variables d'environnement du service)
 export SECUREPROOF_DB_URL='jdbc:mysql://localhost:3306/secureproof?sslMode=REQUIRED&connectionTimeZone=UTC'
@@ -163,11 +189,13 @@ Base : `https://<host>/api` — toutes les erreurs sont au format `application/p
 | `PATCH` | `/admin/users/{id}/status` | ADMIN | `{enabled}` — connexion récente exigée |
 | `GET` | `/admin/audit?limit=&offset=` | ADMIN | Journal d'audit (récent d'abord) |
 | `GET` | `/admin/audit/verify` | ADMIN | Vérification de la chaîne HMAC |
-| `POST` | `/documents?filename=…` | EMETTEUR, ADMIN | Import PDF (corps `application/pdf`) |
+| `POST` | `/documents?filename=…` | EMETTEUR, ADMIN | Import + protection (corps `application/pdf`) → `201`, `422 pdf-rejected`, `503` |
 | `GET` | `/documents` | EMETTEUR, ADMIN | Documents de l'utilisateur connecté |
 | `GET` | `/documents/{id}` | EMETTEUR, ADMIN | Métadonnées (propriétaire ou admin) |
-| `GET` | `/documents/{id}/verify` | EMETTEUR, ADMIN | Référence d'intégrité (propriétaire ou admin) |
-| `DELETE` | `/documents/{id}` | ADMIN | Suppression |
+| `GET` | `/documents/{id}/protected` | EMETTEUR, ADMIN | Téléchargement de la version protégée (propriétaire ou admin) |
+| `GET` | `/documents/{id}/verifications` | EMETTEUR, ADMIN | Historique des vérifications (propriétaire ou admin) |
+| `POST` | `/verifications` | EMETTEUR, ADMIN, ANALYSTE | Vérifie un PDF soumis (corps `application/pdf`) → `{status, …}` |
+| `DELETE` | `/documents/{id}` | ADMIN | Suppression (original + version protégée ; l'historique est conservé) |
 
 ### Contrat pour le frontend
 - Axios : `withCredentials: true` (le cookie de session est envoyé automatiquement ; ne jamais stocker de jeton dans `localStorage`).
@@ -187,7 +215,12 @@ Par défaut l'application est en mode **prod** : si un secret manque, le déploi
 | `secureproof.cors.allowed-origins` | `SECUREPROOF_CORS_ALLOWED_ORIGINS` | Origines autorisées pour les requêtes modifiant l'état (défaut : `https://secureproof.local,https://www.secureproof.local`) |
 | `secureproof.storage.dir` | `SECUREPROOF_STORAGE_DIR` | Stockage privé des PDF (défaut : `${jboss.server.data.dir}/secureproof/documents`) |
 | `secureproof.audit.anchor-file` | `SECUREPROOF_AUDIT_ANCHOR_FILE` | Fichier d'ancrage quotidien, sur un emplacement indépendant |
-| `secureproof.ratelimit.requests-per-minute` / `imports-per-minute` | … | Défauts 100 / 5 |
+| `secureproof.integrity.hmac-key.v1`, `.v2`… | `SECUREPROOF_INTEGRITY_HMAC_KEY_V1`… | 32 octets base64 — HMAC des associations document/UUID/hashes. **Différente** de la clé d'audit. Rotation (tous les 90 jours) : ajouter `.v<N+1>`, passer la version courante à N+1 ; ne jamais retirer une ancienne version |
+| `secureproof.integrity.current-key-version` | `SECUREPROOF_INTEGRITY_CURRENT_KEY_VERSION` | Version utilisée pour les nouveaux documents (défaut 1) ; toutes les versions 1..N doivent être configurées |
+| `secureproof.engine.timeout-seconds` / `max-concurrent` / `max-queued` | … | Défauts 30 / 2 / 20 |
+| `secureproof.engine.command-prefix` | `SECUREPROOF_ENGINE_COMMAND_PREFIX` | Lanceur bac à sable placé devant `java` (liste séparée par des virgules), vide par défaut |
+| `secureproof.engine.work-dir` / `worker-jar` / `java` | … | Répertoire de travail (défaut `${jboss.server.temp.dir}/secureproof-engine`), jar du worker (défaut : celui du WAR), JVM à lancer |
+| `secureproof.ratelimit.requests-per-minute` / `imports-per-minute` / `verifications-per-minute` | … | Défauts 100 / 5 / 10 |
 
 Les secrets ne doivent jamais être commités (Gitleaks bloque la CI) ; en production, les fournir via le Credential Store Elytron ou des variables d'environnement.
 
@@ -206,14 +239,15 @@ cp backend/secureproof-api/target/secureproof-api.war $JBOSS_HOME/standalone/dep
 $JBOSS_HOME/bin/standalone.sh -Dsecureproof.mode=dev
 # Le mot de passe de admin@secureproof.local est affiché dans le log au premier démarrage.
 # En mode dev sans clés configurées, les clés sont éphémères : fixer SECUREPROOF_PASETO_SEED et
-# SECUREPROOF_AUDIT_HMAC_KEY pour garder sessions et chaîne d'audit valides d'un redémarrage à l'autre.
+# SECUREPROOF_AUDIT_HMAC_KEY pour garder sessions et chaîne d'audit valides d'un redémarrage à l'autre,
+# et SECUREPROOF_INTEGRITY_HMAC_KEY_V1 pour que les documents protégés restent vérifiables.
 ```
 
 ## CI/CD
 
 Le workflow GitHub Actions (`.github/workflows/ci.yml`) enchaîne :
 1. **Gitleaks** — détection de secrets dans l'historique Git.
-2. **Build + tests Java 25** — compilation Maven, tests unitaires, `EndpointSecurityArchitectureTest`, tests de persistance (Hibernate + H2 en mode MySQL, sur le vrai `schema.sql`).
+2. **Build + tests Java 25** — compilation Maven, tests unitaires, `EndpointSecurityArchitectureTest`, tests de persistance (Hibernate + H2 en mode MySQL, sur les vrais scripts SQL), tests du moteur PDF (corpus de PDF dangereux, invisibilité mesurée par rendu, robustesse) et lancement réel du worker isolé.
 3. **Build PWA Vite** — compilation frontend TypeScript.
 
 ---
@@ -222,4 +256,5 @@ Le workflow GitHub Actions (`.github/workflows/ci.yml`) enchaîne :
 
 - [Cahier des charges](docs/cahier_des_charges.pdf)
 - [Recueil des besoins](docs/recueil_des_besoins.pdf)
+- [Rapport comparatif PDFSteg / OPAC (EF-T1, EF-T2)](docs/rapport_comparatif_steganographie.md)
 - [Cahier conceptuel](docs/cahier_conceptuel.pdf)

@@ -6,8 +6,8 @@ Plateforme de protection et de traçabilité de documents PDF par stéganographi
 
 | Membre | Email | Rôle |
 |---|---|---|
-| FOURATI Mahmoud | mahmoud.fourati@supcom.tn | Lead Dev Backend / Expert Crypto |
-| ABDELHEDI Mohamed | abdelhedi.mohamed@supcom.tn | Dev Frontend PWA / Expert SRE |
+| FOURATI Mahmoud | mahmoud.fourati@supcom.tn | Dev Frontend PWA / Expert SRE |
+| ABDELHEDI Mohamed | abdelhedi.mohamed@supcom.tn | Lead Dev Backend / Expert Crypto |
 | IBEN ROMDHANE Rayen | rayen.ibenromdhane@supcom.tn | Frontend PWA, CI/CD SecDevOps, déploiement WildFly |
 
 ---

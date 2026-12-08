@@ -48,4 +48,14 @@ class InMemoryAuditStore implements AuditStore {
     public long count() {
         return rows.size();
     }
+
+    @Override
+    public List<AuditEntry> search(AuditQuery query, int limit, int offset) {
+        throw new UnsupportedOperationException("tested on the JPA store");
+    }
+
+    @Override
+    public long count(AuditQuery query) {
+        throw new UnsupportedOperationException("tested on the JPA store");
+    }
 }

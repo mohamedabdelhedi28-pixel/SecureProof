@@ -14,7 +14,10 @@ USE secureproof;
 --    DML only, table by table. No DDL (CREATE/ALTER/DROP), no GRANT, no FILE, no SUPER.
 GRANT SELECT, INSERT, UPDATE         ON secureproof.users            TO 'secureproof_app'@'%';
 --    ^ no DELETE: accounts are disabled, never deleted (their audit trail stays meaningful).
-GRANT SELECT, INSERT, UPDATE, DELETE ON secureproof.documents        TO 'secureproof_app'@'%';
+GRANT SELECT, INSERT, DELETE         ON secureproof.documents        TO 'secureproof_app'@'%';
+--    ^ no UPDATE: the reference hashes are written once (SEC-INT-01). Removes the right
+--      granted by earlier versions of this script:
+REVOKE IF EXISTS UPDATE ON secureproof.documents FROM 'secureproof_app'@'%';
 GRANT SELECT, INSERT                 ON secureproof.audit_log        TO 'secureproof_app'@'%';
 --    ^ append-only: even a compromised application cannot rewrite or erase its traces.
 GRANT SELECT, INSERT                 ON secureproof.document_verifications TO 'secureproof_app'@'%';

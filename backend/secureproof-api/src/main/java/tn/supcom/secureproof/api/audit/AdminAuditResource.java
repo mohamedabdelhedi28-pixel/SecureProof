@@ -11,6 +11,7 @@ import jakarta.ws.rs.core.MediaType;
 import tn.supcom.secureproof.audit.AuditContext;
 import tn.supcom.secureproof.audit.AuditEntry;
 import tn.supcom.secureproof.audit.AuditEventType;
+import tn.supcom.secureproof.audit.AuditQuery;
 import tn.supcom.secureproof.audit.ChainedAuditService;
 import tn.supcom.secureproof.common.web.RequestMetadata;
 import tn.supcom.secureproof.iam.model.Roles;
@@ -27,14 +28,24 @@ public class AdminAuditResource {
     @Inject ChainedAuditService audit;
     @Inject RequestMetadata requestMetadata;
 
-    /** Newest entries first. */
+    /**
+     * Newest entries first, optionally filtered (EF-19). {@code from}/{@code to} accept a UTC
+     * date (whole day included) or an instant; {@code q} searches the detail, e.g. a document id.
+     */
     @GET
     public JsonObject list(@QueryParam("limit") @DefaultValue("50") int limit,
-                           @QueryParam("offset") @DefaultValue("0") int offset) {
+                           @QueryParam("offset") @DefaultValue("0") int offset,
+                           @QueryParam("type") String type,
+                           @QueryParam("actor") String actor,
+                           @QueryParam("outcome") String outcome,
+                           @QueryParam("from") String from,
+                           @QueryParam("to") String to,
+                           @QueryParam("q") String text) {
+        AuditQuery query = AuditFilters.parse(type, actor, outcome, from, to, text);
         int size = Math.clamp(limit, 1, MAX_PAGE);
         int skip = Math.max(0, offset);
         JsonArrayBuilder arr = Json.createArrayBuilder();
-        for (AuditEntry e : audit.latest(size, skip)) {
+        for (AuditEntry e : audit.search(query, size, skip)) {
             arr.add(Json.createObjectBuilder()
                     .add("sequence", e.sequenceNumber())
                     .add("type", e.eventType().name())
@@ -47,7 +58,7 @@ public class AdminAuditResource {
                     .add("hmac", e.hmac()));
         }
         return Json.createObjectBuilder()
-                .add("total", audit.count())
+                .add("total", audit.count(query))
                 .add("entries", arr)
                 .build();
     }

@@ -7,6 +7,7 @@ import tn.supcom.secureproof.api.engine.PdfEngine;
 import tn.supcom.secureproof.api.integrity.DocumentProtectionService;
 import tn.supcom.secureproof.api.integrity.IntegrityKeyRing;
 import tn.supcom.secureproof.api.storage.PdfStorage;
+import tn.supcom.secureproof.api.storage.StorageIntegrityException;
 import tn.supcom.secureproof.api.store.AnalysisRecord;
 import tn.supcom.secureproof.api.store.AnalysisRepository;
 import tn.supcom.secureproof.api.store.DistributionRecord;
@@ -185,7 +186,12 @@ public class AnalysisService {
     /** @return the report, or empty if the record or the stored file was altered (T-04) */
     public Optional<byte[]> report(AnalysisRecord a) {
         if (!sealIsValid(a)) return Optional.empty();
-        byte[] pdf = storage.read(a.reportStorageKey());
+        byte[] pdf;
+        try {
+            pdf = storage.read(a.reportStorageKey());
+        } catch (StorageIntegrityException e) {
+            return Optional.empty();
+        }
         return DocumentProtectionService.sha256Hex(pdf).equals(a.reportSha256()) ? Optional.of(pdf) : Optional.empty();
     }
 

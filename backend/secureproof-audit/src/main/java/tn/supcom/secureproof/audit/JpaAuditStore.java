@@ -5,7 +5,10 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.transaction.Transactional;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @ApplicationScoped
@@ -69,5 +72,53 @@ public class JpaAuditStore implements AuditStore {
     @Override
     public long count() {
         return em.createQuery("SELECT COUNT(a) FROM AuditEntryEntity a", Long.class).getSingleResult();
+    }
+
+    @Override
+    public List<AuditEntry> search(AuditQuery query, int limit, int offset) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        var q = em.createQuery("SELECT a FROM AuditEntryEntity a" + where(query, params)
+                + " ORDER BY a.sequenceNumber DESC", AuditEntryEntity.class);
+        params.forEach(q::setParameter);
+        return q.setFirstResult(offset).setMaxResults(limit)
+                .getResultStream().map(AuditEntryEntity::toModel).toList();
+    }
+
+    @Override
+    public long count(AuditQuery query) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        var q = em.createQuery("SELECT COUNT(a) FROM AuditEntryEntity a" + where(query, params), Long.class);
+        params.forEach(q::setParameter);
+        return q.getSingleResult();
+    }
+
+    /** Only constant fragments are concatenated; every value is a bound parameter (SEC-WEB-05). */
+    private static String where(AuditQuery query, Map<String, Object> params) {
+        List<String> clauses = new ArrayList<>();
+        if (query.type() != null) {
+            clauses.add("a.eventType = :type");
+            params.put("type", query.type().name());
+        }
+        if (query.actor() != null) {
+            clauses.add("a.actor = :actor");
+            params.put("actor", query.actor());
+        }
+        if (query.outcome() != null) {
+            clauses.add("a.outcome = :outcome");
+            params.put("outcome", query.outcome());
+        }
+        if (query.from() != null) {
+            clauses.add("a.createdAt >= :fromTime");
+            params.put("fromTime", query.from());
+        }
+        if (query.to() != null) {
+            clauses.add("a.createdAt < :toTime");
+            params.put("toTime", query.to());
+        }
+        if (query.text() != null) {
+            clauses.add("a.detail LIKE :text ESCAPE '!'");
+            params.put("text", "%" + query.text().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
+        }
+        return clauses.isEmpty() ? "" : " WHERE " + String.join(" AND ", clauses);
     }
 }

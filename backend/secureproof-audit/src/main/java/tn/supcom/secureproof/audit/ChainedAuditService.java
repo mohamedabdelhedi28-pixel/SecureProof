@@ -162,6 +162,15 @@ public class ChainedAuditService {
         return store.count();
     }
 
+    /** Matching entries, newest first (EF-19). */
+    public List<AuditEntry> search(AuditQuery query, int limit, int offset) {
+        return store.search(query, limit, offset);
+    }
+
+    public long count(AuditQuery query) {
+        return store.count(query);
+    }
+
     public record ChainHead(long sequenceNumber, String hmac) {}
 
     private void loadHeadIfNeeded() {

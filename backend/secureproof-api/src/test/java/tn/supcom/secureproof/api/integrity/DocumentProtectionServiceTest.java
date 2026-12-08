@@ -3,8 +3,11 @@ package tn.supcom.secureproof.api.integrity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tn.supcom.secureproof.api.engine.MarkingKeys;
 import tn.supcom.secureproof.api.engine.PdfEngine;
 import tn.supcom.secureproof.api.storage.PdfStorage;
+import tn.supcom.secureproof.api.store.DistributionRecord;
+import tn.supcom.secureproof.api.store.DistributionRepository;
 import tn.supcom.secureproof.api.store.DocumentRecord;
 import tn.supcom.secureproof.api.store.DocumentRepository;
 import tn.supcom.secureproof.api.store.VerificationRecord;
@@ -16,6 +19,7 @@ import tn.supcom.secureproof.engine.EngineProtocol.Technique;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -29,7 +33,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** EF-05..10 / SEC-INT-01..04: the decision logic, with a fake engine. */
-class DocumentProtectionServiceTest {
+public class DocumentProtectionServiceTest {
 
     @TempDir
     Path dir;
@@ -39,6 +43,7 @@ class DocumentProtectionServiceTest {
     private List<VerificationRecord> history;
     private PdfStorage storage;
     private DocumentProtectionService service;
+    private Dists dists;
 
     private static final byte[] ORIGINAL = "%PDF-1.7 original".getBytes(StandardCharsets.US_ASCII);
 
@@ -54,8 +59,9 @@ class DocumentProtectionServiceTest {
             }
         };
         storage = new PdfStorage(dir);
+        dists = new Dists();
         service = new DocumentProtectionService(engine, docs, verifications, storage,
-                new IntegrityKeyRing(1, Map.of(1, IntegrityKeyRingTest.key(7))));
+                new IntegrityKeyRing(1, Map.of(1, IntegrityKeyRingTest.key(7))), dists);
     }
 
     private DocumentRecord importOne() {
@@ -165,6 +171,45 @@ class DocumentProtectionServiceTest {
         assertEquals(VerificationStatus.UNKNOWN_ID, service.verify("analyst", delivered).record().status());
     }
 
+    private DistributionRecord sealedCopy(DocumentRecord d, byte[] copy, IntegrityKeyRing ring) {
+        String id = UUID.randomUUID().toString();
+        String sha = DocumentProtectionService.sha256Hex(copy);
+        Instant at = Instant.parse("2026-12-08T10:15:30.123456Z");
+        IntegrityKeyRing.Seal seal = ring.seal(new IntegrityKeyRing.DistributionAssociation(
+                id, d.id(), "recipient-1", "0123456789abcdef", sha, at.toString()));
+        return new DistributionRecord(id, d.id(), "recipient-1", "owner-1", "0123456789abcdef", sha, "k-" + id,
+                at, null, null, seal.hmacHex(), seal.keyVersion());
+    }
+
+    @Test
+    void exactDistributedCopy_isIntact_andNamesTheDistribution() {
+        DocumentRecord d = importOne();
+        byte[] copy = engine.mark(storage.read(d.protection().protectedStorageKey()),
+                new MarkingKeys(new byte[32], new byte[32], 0x0123456789abcdefL)).pdf();
+        DistributionRecord dist = sealedCopy(d, copy, new IntegrityKeyRing(1, Map.of(1, IntegrityKeyRingTest.key(7))));
+        dists.saveAll(List.of(dist));
+
+        DocumentProtectionService.Outcome o = service.verify("analyst", copy);
+        assertEquals(VerificationStatus.INTACT, o.record().status());
+        assertEquals(dist.id(), o.record().distributionId());
+        assertEquals(Optional.of(dist), o.distribution());
+        assertFalse(o.referenceTampered());
+    }
+
+    @Test
+    void distributedCopyWithAForgedSeal_isModified_andRaisesTheAlertFlag() {
+        DocumentRecord d = importOne();
+        byte[] copy = engine.mark(storage.read(d.protection().protectedStorageKey()),
+                new MarkingKeys(new byte[32], new byte[32], 1L)).pdf();
+        // sealed with a key the server does not have, e.g. a row inserted directly in the DB
+        dists.saveAll(List.of(sealedCopy(d, copy, new IntegrityKeyRing(1, Map.of(1, IntegrityKeyRingTest.key(8))))));
+
+        DocumentProtectionService.Outcome o = service.verify("analyst", copy);
+        assertEquals(VerificationStatus.MODIFIED, o.record().status());
+        assertNull(o.record().distributionId());
+        assertTrue(o.referenceTampered());
+    }
+
     @Test
     void rejectedVerification_isNotRecorded() {
         engine.reject = Rejection.EMBEDDED_FILE;
@@ -174,13 +219,20 @@ class DocumentProtectionServiceTest {
 
     // ---- fakes --------------------------------------------------------------------------
 
-    /** "Protects" by appending the id; extracts what was registered for a given content. */
-    static final class FakeEngine implements PdfEngine {
-        Rejection reject;
-        UUID lastProtectedId;
-        final Map<String, Map<Technique, UUID>> idsByContent = new HashMap<>();
+    /**
+     * "Protects" by appending the id; extracts what was registered for a given content;
+     * "marks" by appending the fingerprint (the hidden ids are kept), detects exact keys.
+     */
+    public static final class FakeEngine implements PdfEngine {
+        public Rejection reject;
+        public UUID lastProtectedId;
+        /** Fail the n-th mark call (1-based), 0 = never. */
+        public int failMarkAt;
+        public int markCalls;
+        public final Map<String, Map<Technique, UUID>> idsByContent = new HashMap<>();
+        public final Map<String, MarkingKeys> marksByContent = new HashMap<>();
 
-        byte[] output(UUID id) {
+        public byte[] output(UUID id) {
             return ("%PDF-1.7 protected " + id).getBytes(StandardCharsets.US_ASCII);
         }
 
@@ -199,11 +251,65 @@ class DocumentProtectionServiceTest {
             Map<Technique, UUID> ids = idsByContent.getOrDefault(new String(pdf, StandardCharsets.US_ASCII), Map.of());
             return new Extracted(1, ids.isEmpty() ? Map.of() : new EnumMap<>(ids));
         }
+
+        @Override
+        public Marked mark(byte[] pdf, MarkingKeys keys) {
+            if (reject != null) throw new Rejected(reject);
+            if (++markCalls == failMarkAt) throw new Failure("worker crashed");
+            String in = new String(pdf, StandardCharsets.US_ASCII);
+            String out = in + " marked " + keys.fingerprintHex();
+            idsByContent.put(out, idsByContent.getOrDefault(in, Map.of()));
+            marksByContent.put(out, keys);
+            return new Marked(out.getBytes(StandardCharsets.US_ASCII), 1, 1);
+        }
+
+        @Override
+        public Detected detect(byte[] pdf, List<MarkingKeys> candidates) {
+            MarkingKeys present = marksByContent.get(new String(pdf, StandardCharsets.US_ASCII));
+            return new Detected(1, present == null ? 0 : 1, candidates.stream()
+                    .map(k -> k.equals(present) ? new Score(80.0, 64) : new Score(0.3, 31)).toList());
+        }
     }
 
-    static final class Docs implements DocumentRepository {
-        final Map<String, DocumentRecord> byId = new HashMap<>();
-        boolean failOnSave;
+    /** In-memory distributions, with the same rules as the SQL triggers. */
+    public static final class Dists implements DistributionRepository {
+        public final Map<String, DistributionRecord> byId = new java.util.LinkedHashMap<>();
+        public final List<String[]> downloads = new ArrayList<>();
+        public boolean failOnSave;
+
+        public void saveAll(List<DistributionRecord> list) {
+            if (failOnSave) throw new IllegalStateException("database down");
+            list.forEach(d -> byId.put(d.id(), d));
+        }
+        public Optional<DistributionRecord> findById(String id) { return Optional.ofNullable(byId.get(id)); }
+        public List<DistributionRecord> findByDocument(String doc) { return byId.values().stream().filter(d -> d.documentId().equals(doc)).toList(); }
+        public List<DistributionRecord> findByRecipient(String r) { return byId.values().stream().filter(d -> d.recipientId().equals(r)).toList(); }
+        public List<DistributionRecord> findByDocumentAndCopySha(String doc, String sha) {
+            return byId.values().stream().filter(d -> d.documentId().equals(doc) && d.copySha256().equals(sha)).toList();
+        }
+        public List<String> activeRecipients(String doc) {
+            return findByDocument(doc).stream().filter(DistributionRecord::active).map(DistributionRecord::recipientId).toList();
+        }
+        public boolean revoke(String id, String by, Instant at) {
+            DistributionRecord d = byId.get(id);
+            if (d == null || !d.active()) return false;
+            byId.put(id, new DistributionRecord(d.id(), d.documentId(), d.recipientId(), d.distributedBy(), d.fingerprintId(),
+                    d.copySha256(), d.copyStorageKey(), d.distributedAt(), at, by, d.associationHmac(), d.hmacKeyVersion()));
+            return true;
+        }
+        public void recordDownload(String id, String distributionId, String by, Instant at) {
+            downloads.add(new String[]{id, distributionId, by});
+        }
+        public Map<String, Long> downloadCounts(String doc) {
+            Map<String, Long> out = new HashMap<>();
+            downloads.forEach(w -> out.merge(w[1], 1L, Long::sum));
+            return out;
+        }
+    }
+
+    public static final class Docs implements DocumentRepository {
+        public final Map<String, DocumentRecord> byId = new HashMap<>();
+        public boolean failOnSave;
 
         public void save(DocumentRecord d) {
             if (failOnSave) throw new IllegalStateException("database down");

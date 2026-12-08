@@ -37,6 +37,9 @@ public class VerificationEntity {
     @Column(name = "verified_at", nullable = false, updatable = false)
     private Instant verifiedAt;
 
+    @Column(name = "distribution_id", length = 36, updatable = false)
+    private String distributionId;
+
     protected VerificationEntity() {
         // for JPA
     }
@@ -50,10 +53,12 @@ public class VerificationEntity {
         e.status = v.status();
         e.performedBy = v.performedBy();
         e.verifiedAt = v.verifiedAt();
+        e.distributionId = v.distributionId();
         return e;
     }
 
     VerificationRecord toModel() {
-        return new VerificationRecord(id, documentId, submittedSha256, extractedId, status, performedBy, verifiedAt);
+        return new VerificationRecord(id, documentId, submittedSha256, extractedId, status, performedBy, verifiedAt,
+                distributionId);
     }
 }

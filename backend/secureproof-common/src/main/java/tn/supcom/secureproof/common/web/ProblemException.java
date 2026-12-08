@@ -65,6 +65,11 @@ public class ProblemException extends WebApplicationException {
         return new ProblemException(Response.Status.CONFLICT, "conflict", detail);
     }
 
+    /** The resource existed but access was withdrawn for good (e.g. a revoked distribution). */
+    public static ProblemException gone(String detail) {
+        return new ProblemException(Response.Status.GONE, "gone", detail);
+    }
+
     public static ProblemException payloadTooLarge(String detail) {
         return new ProblemException(Response.Status.REQUEST_ENTITY_TOO_LARGE, "payload-too-large", detail);
     }

@@ -5,12 +5,15 @@ import tn.supcom.secureproof.engine.EngineProtocol.Rejection;
 import tn.supcom.secureproof.engine.EngineProtocol.Status;
 import tn.supcom.secureproof.engine.EngineProtocol.Technique;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * Strict parser of the worker's stdout. The worker handles hostile PDFs, so its output is
@@ -51,11 +54,43 @@ final class EngineOutput {
         return new PdfEngine.Extracted(pages(kv), ids);
     }
 
+    /** Result of a successful mark run, minus the file itself. */
+    record MarkSummary(int pages, int markedPages) {}
+
+    static MarkSummary parseMark(String stdout, int exitCode) {
+        Map<String, String> kv = parse(stdout, exitCode, MAX_LINES, EngineOutput::allowedMarkKey);
+        int pages = pages(kv);
+        int marked = number(require(kv, EngineProtocol.KEY_MARKED_PAGES), 1, pages);
+        if (kv.size() != 3) throw invalid();
+        return new MarkSummary(pages, marked);
+    }
+
+    static PdfEngine.Detected parseDetect(String stdout, int exitCode, int candidates) {
+        if (candidates < 1 || candidates > EngineProtocol.MAX_CANDIDATES) throw invalid();
+        Map<String, String> kv = parse(stdout, exitCode, 3 + 2 * candidates,
+                key -> allowedDetectKey(key, candidates));
+        int pages = pages(kv);
+        int images = number(require(kv, EngineProtocol.KEY_IMAGES), 0, 9999);
+        List<PdfEngine.Score> scores = new ArrayList<>();
+        for (int i = 0; i < candidates; i++) {
+            String z = require(kv, EngineProtocol.KEY_WM_PREFIX + i);
+            if (!z.matches("-?[0-9]{1,5}")) throw invalid();
+            int agreement = number(require(kv, EngineProtocol.KEY_FP_PREFIX + i), 0, EngineProtocol.FINGERPRINT_BITS);
+            scores.add(new PdfEngine.Score(Integer.parseInt(z) / 10.0, agreement));
+        }
+        if (kv.size() != 3 + 2 * candidates) throw invalid();
+        return new PdfEngine.Detected(pages, images, scores);
+    }
+
     /** Common part: syntax, allowed keys, status / exit code consistency, rejections. */
     private static Map<String, String> parse(String stdout, int exitCode) {
+        return parse(stdout, exitCode, MAX_LINES, EngineOutput::allowedKey);
+    }
+
+    private static Map<String, String> parse(String stdout, int exitCode, int maxLines, Predicate<String> allowed) {
         if (stdout == null || stdout.length() > MAX_BYTES) throw invalid();
         String[] lines = stdout.split("\r?\n", -1);
-        if (lines.length > MAX_LINES + 1) throw invalid();
+        if (lines.length > maxLines + 1) throw invalid();
         Map<String, String> kv = new HashMap<>();
         for (String line : lines) {
             if (line.isEmpty()) continue;
@@ -63,7 +98,7 @@ final class EngineOutput {
             if (eq <= 0) throw invalid();
             String key = line.substring(0, eq);
             String value = line.substring(eq + 1);
-            if (!allowedKey(key) || !EngineProtocol.VALUE.matcher(value).matches()) throw invalid();
+            if (!allowed.test(key) || !EngineProtocol.VALUE.matcher(value).matches()) throw invalid();
             if (kv.put(key, value) != null) throw invalid(); // duplicate key
         }
         Status status = enumValue(Status.class, require(kv, EngineProtocol.KEY_STATUS));
@@ -91,12 +126,29 @@ final class EngineOutput {
         return false;
     }
 
+    private static boolean allowedMarkKey(String key) {
+        return key.equals(EngineProtocol.KEY_STATUS) || key.equals(EngineProtocol.KEY_REASON)
+                || key.equals(EngineProtocol.KEY_PAGES) || key.equals(EngineProtocol.KEY_MARKED_PAGES);
+    }
+
+    private static boolean allowedDetectKey(String key, int candidates) {
+        if (key.equals(EngineProtocol.KEY_STATUS) || key.equals(EngineProtocol.KEY_REASON)
+                || key.equals(EngineProtocol.KEY_PAGES) || key.equals(EngineProtocol.KEY_IMAGES)) return true;
+        String index = key.startsWith(EngineProtocol.KEY_WM_PREFIX) ? key.substring(EngineProtocol.KEY_WM_PREFIX.length())
+                : key.startsWith(EngineProtocol.KEY_FP_PREFIX) ? key.substring(EngineProtocol.KEY_FP_PREFIX.length())
+                : null;
+        return index != null && index.matches("0|[1-9][0-9]?") && Integer.parseInt(index) < candidates;
+    }
+
     private static int pages(Map<String, String> kv) {
-        String v = require(kv, EngineProtocol.KEY_PAGES);
+        return number(require(kv, EngineProtocol.KEY_PAGES), 1, EngineProtocol.MAX_PAGES);
+    }
+
+    private static int number(String v, int min, int max) {
         if (!v.matches("[0-9]{1,4}")) throw invalid();
-        int pages = Integer.parseInt(v);
-        if (pages < 1 || pages > EngineProtocol.MAX_PAGES) throw invalid();
-        return pages;
+        int n = Integer.parseInt(v);
+        if (n < min || n > max) throw invalid();
+        return n;
     }
 
     private static String require(Map<String, String> kv, String key) {

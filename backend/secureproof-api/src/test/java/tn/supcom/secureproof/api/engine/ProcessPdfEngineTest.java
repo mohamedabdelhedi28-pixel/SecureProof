@@ -60,6 +60,35 @@ class ProcessPdfEngineTest {
         }
     }
 
+    /** EF-12/13 end to end: seeds derived in WildFly, passed through the job's params file. */
+    @Test
+    void markThenDetect_inSeparateProcesses() throws Exception {
+        ProcessPdfEngine engine = engine(Duration.ofSeconds(60), 2, 20);
+        UUID id = UUID.randomUUID();
+        byte[] protectedPdf = engine.protect(MiniPdf.text(100), id).pdf();
+        var ring = new tn.supcom.secureproof.api.integrity.IntegrityKeyRing(1, Map.of(1, new byte[32]));
+        MarkingKeys alice = ring.markingKeys(1, UUID.randomUUID().toString(), 0x0123456789abcdefL);
+        MarkingKeys bob = ring.markingKeys(1, UUID.randomUUID().toString(), 0xfedcba9876543210L);
+
+        PdfEngine.Marked m = engine.mark(protectedPdf, alice);
+        assertEquals(1, m.pages());
+        assertEquals(1, m.markedPages());
+        assertEquals(Map.of(Technique.PDFSTEG, id, Technique.OPAC, id), engine.extract(m.pdf()).ids());
+
+        PdfEngine.Detected d = engine.detect(m.pdf(), List.of(bob, alice));
+        assertEquals(1, d.images());
+        assertFalse(d.scores().get(0).watermark());
+        assertFalse(d.scores().get(0).fingerprint());
+        assertTrue(d.scores().get(1).watermark(), d.toString());
+        assertEquals(64, d.scores().get(1).agreement());
+        assertEquals(0, engine.detect(protectedPdf, List.of(alice)).images());
+
+        try (var leftovers = Files.list(work)) {
+            assertTrue(leftovers.noneMatch(f -> f.getFileName().toString().startsWith("job-")),
+                    "job directories (and the seeds in them) must be deleted");
+        }
+    }
+
     @Test
     void dangerousPdf_isRejected() {
         PdfEngine.Rejected r = assertThrows(PdfEngine.Rejected.class,

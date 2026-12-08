@@ -66,11 +66,35 @@ public final class WorkerMain {
                                 + id.map(UUID::toString).orElse(EngineProtocol.TECHNIQUE_NONE));
                     }
                 }
+                case EngineProtocol.OP_MARK -> {
+                    if (args.length != 2) return usage(out);
+                    MarkingKeys keys = Params.markingKeys(Params.read(dir));
+                    PdfProcessor.MarkResult r = PdfProcessor.mark(in, dir.resolve(EngineProtocol.OUTPUT_FILE), keys);
+                    out.println(EngineProtocol.KEY_STATUS + "=" + EngineProtocol.Status.OK);
+                    out.println(EngineProtocol.KEY_PAGES + "=" + r.pages());
+                    out.println(EngineProtocol.KEY_MARKED_PAGES + "=" + r.markedPages());
+                }
+                case EngineProtocol.OP_DETECT -> {
+                    if (args.length != 2) return usage(out);
+                    java.util.List<MarkingKeys> candidates = Params.candidates(Params.read(dir));
+                    PdfProcessor.DetectResult r = PdfProcessor.detect(in, candidates);
+                    out.println(EngineProtocol.KEY_STATUS + "=" + EngineProtocol.Status.OK);
+                    out.println(EngineProtocol.KEY_PAGES + "=" + r.pages());
+                    out.println(EngineProtocol.KEY_IMAGES + "=" + r.images());
+                    for (int i = 0; i < r.scores().size(); i++) {
+                        CarrierLayer.Score sc = r.scores().get(i);
+                        long z10 = Math.max(-99999, Math.min(99999, Math.round(sc.z() * 10)));
+                        out.println(EngineProtocol.KEY_WM_PREFIX + i + "=" + z10);
+                        out.println(EngineProtocol.KEY_FP_PREFIX + i + "=" + sc.agreement());
+                    }
+                }
                 default -> {
                     return usage(out);
                 }
             }
             return EngineProtocol.EXIT_OK;
+        } catch (IllegalArgumentException e) { // malformed parameters file
+            return usage(out);
         } catch (PdfProcessor.RejectedException e) {
             out.println(EngineProtocol.KEY_STATUS + "=" + EngineProtocol.Status.REJECTED);
             out.println(EngineProtocol.KEY_REASON + "=" + e.reason);
@@ -80,7 +104,7 @@ public final class WorkerMain {
 
     private static int usage(PrintStream out) {
         out.println(EngineProtocol.KEY_STATUS + "=" + EngineProtocol.Status.ERROR);
-        System.err.println("usage: protect <dir> <uuid> | extract <dir>");
+        System.err.println("usage: protect <dir> <uuid> | extract <dir> | mark <dir> | detect <dir>");
         return EngineProtocol.EXIT_ERROR;
     }
 }

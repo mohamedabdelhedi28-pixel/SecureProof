@@ -34,6 +34,10 @@ public final class PdfProcessor {
 
     public record ExtractResult(int pages, Map<Technique, Optional<UUID>> found) {}
 
+    public record MarkResult(int pages, int markedPages) {}
+
+    public record DetectResult(int pages, int images, List<CarrierLayer.Score> scores) {}
+
     private PdfProcessor() {}
 
     /**
@@ -105,5 +109,48 @@ public final class PdfProcessor {
         } catch (IOException | RuntimeException e) {
             return Optional.empty();
         }
+    }
+
+    /**
+     * Distribution copy (EF-12/13): adds the marking layer to an already protected PDF.
+     * Self-check on the saved file: the hidden document identifier is unchanged and this
+     * distribution's watermark and full fingerprint are found again.
+     */
+    public static MarkResult mark(Path in, Path out, MarkingKeys keys) throws RejectedException, IOException {
+        Map<Technique, Optional<UUID>> before;
+        int pages;
+        int marked;
+        try (PDDocument doc = load(in)) {
+            requireSafe(doc);
+            pages = doc.getNumberOfPages();
+            before = extractAll(doc);
+            marked = CarrierLayer.embed(doc, keys);
+            doc.save(out.toFile());
+        }
+        try (PDDocument saved = load(out)) {
+            if (!extractAll(saved).equals(before)) {
+                throw new IllegalStateException("marking changed the hidden document identifier");
+            }
+            CarrierLayer.Score s = CarrierLayer.score(CarrierLayer.analyse(saved), List.of(keys)).getFirst();
+            if (s.z() < CarrierLayer.WM_THRESHOLD || s.agreement() != tn.supcom.secureproof.engine.EngineProtocol.FINGERPRINT_BITS) {
+                throw new IllegalStateException("marks not recoverable from the copy");
+            }
+        }
+        return new MarkResult(pages, marked);
+    }
+
+    /** Scores of candidate distributions against a suspect PDF (validated like any input). */
+    public static DetectResult detect(Path in, List<MarkingKeys> candidates) throws RejectedException, IOException {
+        try (PDDocument doc = load(in)) {
+            requireSafe(doc);
+            List<CarrierLayer.Coefficients> images = CarrierLayer.analyse(doc);
+            return new DetectResult(doc.getNumberOfPages(), images.size(), CarrierLayer.score(images, candidates));
+        }
+    }
+
+    private static Map<Technique, Optional<UUID>> extractAll(PDDocument doc) {
+        Map<Technique, Optional<UUID>> found = new EnumMap<>(Technique.class);
+        for (StegoTechnique t : TECHNIQUES) found.put(t.id(), safeExtract(t, doc));
+        return found;
     }
 }

@@ -3,6 +3,7 @@ package tn.supcom.secureproof.api.integrity;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -62,6 +63,51 @@ class IntegrityKeyRingTest {
         assertFalse(ring.verify(A, 1, null));
         assertFalse(ring.verify(A, 1, "zz".repeat(32)));
         assertFalse(ring.verify(A, 1, hmac.substring(2)));
+    }
+
+    /** Seals written by phase 3 must still verify: same MAC input as before the refactoring. */
+    @Test
+    void documentSeal_formatIsUnchanged() throws Exception {
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(key(3), "HmacSHA256"));
+        for (String f : new String[]{"secureproof/document-association/v1", A.documentId(), A.embeddedId(),
+                A.originalSha256(), A.protectedSha256()}) {
+            byte[] b = f.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            mac.update(java.nio.ByteBuffer.allocate(4).putInt(b.length).array());
+            mac.update(b);
+        }
+        assertEquals(java.util.HexFormat.of().formatHex(mac.doFinal()),
+                new IntegrityKeyRing(1, Map.of(1, key(3))).seal(A).hmacHex());
+    }
+
+    private static final IntegrityKeyRing.DistributionAssociation D = new IntegrityKeyRing.DistributionAssociation(
+            "6c1f0e8e-0b8e-4f57-9b55-3f7d3a1c2b10", "doc-1", "recipient-1", "0123456789abcdef", "c".repeat(64),
+            "2026-12-08T10:15:30.123456Z");
+
+    @Test
+    void distributionSeal_detectsAnyChangedField() {
+        IntegrityKeyRing ring = new IntegrityKeyRing(1, Map.of(1, key(1)));
+        IntegrityKeyRing.Seal s = ring.seal(D);
+        assertTrue(ring.verify(D, 1, s.hmacHex()));
+        List<IntegrityKeyRing.DistributionAssociation> changed = List.of(
+                new IntegrityKeyRing.DistributionAssociation("x", D.documentId(), D.recipientId(), D.fingerprintId(), D.copySha256(), D.distributedAt()),
+                new IntegrityKeyRing.DistributionAssociation(D.distributionId(), "doc-2", D.recipientId(), D.fingerprintId(), D.copySha256(), D.distributedAt()),
+                new IntegrityKeyRing.DistributionAssociation(D.distributionId(), D.documentId(), "mallory", D.fingerprintId(), D.copySha256(), D.distributedAt()),
+                new IntegrityKeyRing.DistributionAssociation(D.distributionId(), D.documentId(), D.recipientId(), "fedcba9876543210", D.copySha256(), D.distributedAt()),
+                new IntegrityKeyRing.DistributionAssociation(D.distributionId(), D.documentId(), D.recipientId(), D.fingerprintId(), "d".repeat(64), D.distributedAt()),
+                new IntegrityKeyRing.DistributionAssociation(D.distributionId(), D.documentId(), D.recipientId(), D.fingerprintId(), D.copySha256(), "2026-12-09T10:15:30.123456Z"));
+        for (var c : changed) assertFalse(ring.verify(c, 1, s.hmacHex()), c.toString());
+    }
+
+    @Test
+    void purposesAreSeparated() {
+        IntegrityKeyRing ring = new IntegrityKeyRing(1, Map.of(1, key(1)));
+        // same four strings as a document association: different MAC (domain separation)
+        IntegrityKeyRing.Association asDocument = new IntegrityKeyRing.Association(
+                D.distributionId(), D.documentId(), D.recipientId(), D.fingerprintId());
+        assertNotEquals(ring.seal(asDocument).hmacHex(), ring.seal(D).hmacHex());
+        var seeds = ring.markingKeys(1, D.distributionId(), 1);
+        assertNotEquals(java.util.HexFormat.of().formatHex(seeds.wmSeed()), ring.seal(D).hmacHex());
     }
 
     @Test

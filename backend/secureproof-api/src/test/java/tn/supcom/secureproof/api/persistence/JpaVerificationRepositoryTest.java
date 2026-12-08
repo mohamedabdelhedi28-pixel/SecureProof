@@ -71,7 +71,8 @@ class JpaVerificationRepositoryTest {
     void statusOutsideTheFourResults_isRefusedByTheSchema() throws SQLException {
         try (Connection c = db.jdbc(); Statement st = c.createStatement()) {
             assertThrows(SQLException.class, () -> st.executeUpdate(
-                    "INSERT INTO document_verifications VALUES ('" + UUID.randomUUID() + "', NULL, '"
+                    "INSERT INTO document_verifications (id, document_id, submitted_sha256, extracted_id, status, "
+                            + "performed_by, verified_at) VALUES ('" + UUID.randomUUID() + "', NULL, '"
                             + "f".repeat(64) + "', NULL, 'TRUSTED', '" + analyst.id() + "', CURRENT_TIMESTAMP)"));
         }
     }

@@ -7,6 +7,7 @@ import tn.supcom.secureproof.api.engine.PdfEngine;
 import tn.supcom.secureproof.api.integrity.DocumentProtectionService;
 import tn.supcom.secureproof.api.integrity.IntegrityKeyRing;
 import tn.supcom.secureproof.api.storage.PdfStorage;
+import tn.supcom.secureproof.api.storage.StorageIntegrityException;
 import tn.supcom.secureproof.api.store.DistributionRecord;
 import tn.supcom.secureproof.api.store.DistributionRepository;
 import tn.supcom.secureproof.api.store.DocumentRecord;
@@ -153,7 +154,12 @@ public class DistributionService {
         if (!protection.sealIsValid(doc)) {
             throw new Refused(Refused.Reason.REFERENCE_TAMPERED, "The document reference failed its integrity check");
         }
-        byte[] pdf = storage.read(doc.protection().protectedStorageKey());
+        byte[] pdf;
+        try {
+            pdf = storage.read(doc.protection().protectedStorageKey());
+        } catch (StorageIntegrityException e) {
+            throw new Refused(Refused.Reason.REFERENCE_TAMPERED, "The stored protected file failed authentication");
+        }
         if (!DocumentProtectionService.sha256Hex(pdf).equals(doc.protection().protectedSha256())) {
             throw new Refused(Refused.Reason.REFERENCE_TAMPERED, "The stored protected file does not match its reference");
         }
@@ -181,7 +187,12 @@ public class DistributionService {
     public Download download(DistributionRecord d, String actorId) {
         if (!d.active()) return new Download.Revoked(d);
         if (!sealIsValid(d)) return new Download.Tampered(d, "distribution reference failed its HMAC check");
-        byte[] pdf = storage.read(d.copyStorageKey());
+        byte[] pdf;
+        try {
+            pdf = storage.read(d.copyStorageKey());
+        } catch (StorageIntegrityException e) {
+            return new Download.Tampered(d, "stored copy failed authentication");
+        }
         if (!DocumentProtectionService.sha256Hex(pdf).equals(d.copySha256())) {
             return new Download.Tampered(d, "stored copy does not match its SHA-256");
         }

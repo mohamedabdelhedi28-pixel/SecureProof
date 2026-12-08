@@ -23,8 +23,10 @@ import java.util.UUID;
  *
  * Location: {@code secureproof.storage.dir}, otherwise {@code ${jboss.server.data.dir}/secureproof/documents}
  * on WildFly, otherwise (dev mode only) a temporary directory.
+ * - Files are encrypted with AES-256-GCM ({@link StorageCipher}, SEC-DATA-03).
  *
- * TODO (Should, §4.4.4): AES-256-GCM encryption at rest.
+ * Files written before encryption existed are refused, unless
+ * {@code secureproof.storage.accept-plaintext=true} (transition only).
  */
 @ApplicationScoped
 public class PdfStorage {
@@ -32,19 +34,34 @@ public class PdfStorage {
     public static final String DIR_SETTING = "secureproof.storage.dir";
     private static final String EXT = ".pdf";
 
+    static final String ACCEPT_PLAINTEXT_SETTING = "secureproof.storage.accept-plaintext";
+
     private Path root;
+    private StorageCipher cipher;
+    private boolean acceptPlaintext;
 
     public PdfStorage() {
         // for CDI
     }
 
-    /** For tests: storage rooted in the given directory. */
+    /** For tests: storage rooted in the given directory, with a random key. */
     public PdfStorage(Path rootDir) {
+        byte[] key = new byte[32];
+        new java.security.SecureRandom().nextBytes(key);
+        this.cipher = new StorageCipher(1, java.util.Map.of(1, key));
+        init(rootDir);
+    }
+
+    PdfStorage(Path rootDir, StorageCipher cipher, boolean acceptPlaintext) {
+        this.cipher = cipher;
+        this.acceptPlaintext = acceptPlaintext;
         init(rootDir);
     }
 
     @PostConstruct
     void init() {
+        cipher = StorageCipher.fromSettings();
+        acceptPlaintext = Boolean.parseBoolean(Settings.getOrDefault(ACCEPT_PLAINTEXT_SETTING, "false"));
         init(resolveRoot());
     }
 
@@ -70,7 +87,7 @@ public class PdfStorage {
         String key = UUID.randomUUID().toString();
         Path target = pathFor(key);
         try {
-            Files.write(target, content, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            Files.write(target, cipher.encrypt(key, content), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             restrictPermissions(target);
             return key;
         } catch (IOException e) {
@@ -80,7 +97,9 @@ public class PdfStorage {
 
     public byte[] read(String key) {
         try {
-            return Files.readAllBytes(pathFor(key));
+            byte[] file = Files.readAllBytes(pathFor(key));
+            if (acceptPlaintext && !StorageCipher.isEncrypted(file)) return file;
+            return cipher.decrypt(UUID.fromString(key).toString(), file);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read document", e);
         }

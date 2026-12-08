@@ -13,6 +13,7 @@ import tn.supcom.secureproof.api.distribution.DistributionService;
 import tn.supcom.secureproof.api.filter.RateLimits;
 import tn.supcom.secureproof.api.storage.Filenames;
 import tn.supcom.secureproof.api.storage.PdfStorage;
+import tn.supcom.secureproof.api.storage.StorageIntegrityException;
 import tn.supcom.secureproof.api.store.DocumentRecord;
 import tn.supcom.secureproof.api.store.DocumentRepository;
 import tn.supcom.secureproof.api.store.VerificationRepository;
@@ -132,7 +133,14 @@ public class DocumentResource {
         if (doc.protection() == null) {
             throw ProblemException.conflict("This document was imported before protection existed");
         }
-        byte[] pdf = storage.read(doc.protection().protectedStorageKey());
+        byte[] pdf;
+        try {
+            pdf = storage.read(doc.protection().protectedStorageKey());
+        } catch (StorageIntegrityException e) {
+            audit.record(AuditEventType.SECURITY_ALERT, AuditContext.from(requestMetadata), "FAILURE",
+                    "Protected file of " + doc.id() + " failed authentication: not served");
+            throw ProblemException.conflict("This file failed its integrity check and cannot be served");
+        }
         audit.record(AuditEventType.DOCUMENT_DOWNLOAD, AuditContext.from(requestMetadata), "SUCCESS",
                 "Downloaded protected version of " + doc.id());
         return Response.ok(pdf, "application/pdf")

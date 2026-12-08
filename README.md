@@ -231,7 +231,8 @@ Base : `https://<host>/api` — toutes les erreurs sont au format `application/p
 | `POST` | `/admin/users` | ADMIN | `{email, password (12-128), role}` → création |
 | `PATCH` | `/admin/users/{id}/role` | ADMIN | `{role}` — connexion récente exigée |
 | `PATCH` | `/admin/users/{id}/status` | ADMIN | `{enabled}` — connexion récente exigée |
-| `GET` | `/admin/audit?limit=&offset=` | ADMIN | Journal d'audit (récent d'abord) |
+| `GET` | `/admin/audit?type=&actor=&outcome=&from=&to=&q=&limit=&offset=` | ADMIN | Journal d'audit filtré (récent d'abord) ; `from`/`to` en date ou instant UTC, `q` cherche dans le détail (EF-19) |
+| `GET` | `/dashboard` | Tous | Indicateurs de traçabilité selon le rôle du compte (EF-20) |
 | `GET` | `/admin/audit/verify` | ADMIN | Vérification de la chaîne HMAC |
 | `POST` | `/documents?filename=…` | EMETTEUR, ADMIN | Import + protection (corps `application/pdf`) → `201`, `422 pdf-rejected`, `503` |
 | `GET` | `/documents` | EMETTEUR, ADMIN | Documents de l'utilisateur connecté |
@@ -270,6 +271,9 @@ Par défaut l'application est en mode **prod** : si un secret manque, le déploi
 | `secureproof.audit.anchor-file` | `SECUREPROOF_AUDIT_ANCHOR_FILE` | Fichier d'ancrage quotidien, sur un emplacement indépendant |
 | `secureproof.integrity.hmac-key.v1`, `.v2`… | `SECUREPROOF_INTEGRITY_HMAC_KEY_V1`… | 32 octets base64 — HMAC des associations document/UUID/hashes. **Différente** de la clé d'audit. Rotation (tous les 90 jours) : ajouter `.v<N+1>`, passer la version courante à N+1 ; ne jamais retirer une ancienne version |
 | `secureproof.integrity.current-key-version` | `SECUREPROOF_INTEGRITY_CURRENT_KEY_VERSION` | Version utilisée pour les nouveaux documents (défaut 1) ; toutes les versions 1..N doivent être configurées |
+| `secureproof.storage.aes-key.v1`, `.v2`… | `SECUREPROOF_STORAGE_AES_KEY_V1`… | 32 octets base64 — chiffrement AES-256-GCM des PDF stockés (SEC-DATA-03). **Obligatoire**, distincte des clés HMAC ; ne jamais retirer une ancienne version |
+| `secureproof.storage.current-key-version` | `SECUREPROOF_STORAGE_CURRENT_KEY_VERSION` | Version utilisée pour les nouveaux fichiers (défaut 1) |
+| `secureproof.storage.accept-plaintext` | `SECUREPROOF_STORAGE_ACCEPT_PLAINTEXT` | `true` seulement pendant une transition : lit les fichiers écrits avant le chiffrement (ils ne sont pas rechiffrés) |
 | `secureproof.engine.timeout-seconds` / `max-concurrent` / `max-queued` | … | Défauts 30 / 2 / 20 |
 | `secureproof.engine.command-prefix` | `SECUREPROOF_ENGINE_COMMAND_PREFIX` | Lanceur bac à sable placé devant `java` (liste séparée par des virgules), vide par défaut |
 | `secureproof.engine.work-dir` / `worker-jar` / `java` | … | Répertoire de travail (défaut `${jboss.server.temp.dir}/secureproof-engine`), jar du worker (défaut : celui du WAR), JVM à lancer |
@@ -295,6 +299,15 @@ $JBOSS_HOME/bin/standalone.sh -Dsecureproof.mode=dev
 # SECUREPROOF_AUDIT_HMAC_KEY pour garder sessions et chaîne d'audit valides d'un redémarrage à l'autre,
 # et SECUREPROOF_INTEGRITY_HMAC_KEY_V1 pour que les documents protégés restent vérifiables.
 ```
+
+### Interface en développement
+
+```bash
+npm --prefix frontend install
+npm --prefix frontend run dev
+```
+
+Ouvrir `http://localhost:5173` (et non `127.0.0.1`, refusé par le contrôle d'origine), avec WildFly sur le port 8080 en `secureproof.mode=dev`. Les écrans connexion, documents et import appellent l'API ; les autres ne sont pas encore raccordés.
 
 ## CI/CD
 

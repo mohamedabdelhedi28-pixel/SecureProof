@@ -100,4 +100,23 @@ class AuditPersistenceTest {
         sql("UPDATE audit_log SET created_at = DATEADD('SECOND', -3600, created_at) WHERE sequence_number = 1");
         assertFalse(svc.verifyChain(), "back-dating an event must be detected");
     }
+
+    @Test
+    void search_filtersAndCounts_andTreatsWildcardsLiterally() {
+        ChainedAuditService svc = newService();
+        recordSamples(svc);
+
+        var byActor = new AuditQuery(null, "user-1", null, null, null, null);
+        assertEquals(2, svc.count(byActor));
+        assertEquals(2, svc.search(byActor, 10, 0).getFirst().sequenceNumber(), "newest first");
+
+        assertEquals(1, svc.count(new AuditQuery(AuditEventType.ACCESS_DENIED, null, "FAILURE", null, null, null)));
+        assertEquals(1, svc.count(new AuditQuery(null, null, null, null, null, "contrat")));
+        assertEquals(0, svc.count(new AuditQuery(null, null, null, null, null, "%")), "% is not a wildcard");
+        assertEquals(0, svc.count(new AuditQuery(null, null, null, null, null, "' OR '1'='1")));
+
+        var now = java.time.Instant.now();
+        assertEquals(4, svc.count(new AuditQuery(null, null, null, now.minusSeconds(60), now.plusSeconds(60), null)));
+        assertEquals(0, svc.count(new AuditQuery(null, null, null, now.plusSeconds(60), null, null)));
+    }
 }

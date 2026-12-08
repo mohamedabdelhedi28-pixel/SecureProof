@@ -7,6 +7,7 @@ import jakarta.validation.Validator;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import tn.supcom.secureproof.iam.validation.CommonPasswords;
 import tn.supcom.secureproof.audit.AuditContext;
 import tn.supcom.secureproof.audit.AuditEventType;
 import tn.supcom.secureproof.audit.ChainedAuditService;
@@ -52,6 +53,9 @@ public class AdminUserResource {
     @POST
     public Response create(CreateUserRequest request) {
         Inputs.requireValid(validator, request);
+        if (CommonPasswords.contains(request.password())) {
+            throw ProblemException.badRequest("This password is too common; choose another one");
+        }
         UserAccount created;
         try {
             created = identityStore.create(request.email(), request.password().toCharArray(), request.role());

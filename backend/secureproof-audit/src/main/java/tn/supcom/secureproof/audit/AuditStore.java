@@ -22,4 +22,9 @@ public interface AuditStore {
     List<AuditEntry> latest(int limit, int offset);
 
     long count();
+
+    /** Matching entries, newest first (EF-19). */
+    List<AuditEntry> search(AuditQuery query, int limit, int offset);
+
+    long count(AuditQuery query);
 }

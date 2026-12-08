@@ -1,6 +1,6 @@
 import { ArrowRight, Clock3, Eye, EyeOff, FlaskConical, LockKeyhole, MapPinOff } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useWorkspace } from '../../app/workspace'
 import { Button, ContentState, Field, LinkButton, Loading, Notice } from '../../components/ui/Primitives'
 import { beginOperation, useUpdateActivity } from '../../pwa/activity'
@@ -102,9 +102,7 @@ export function AuthPage({ register = false, returnRoute }: { register?: boolean
           : canPreview ? (register ? 'Essayer l’inscription' : 'Ouvrir l’espace de démonstration') : (register ? 'Créer le compte' : 'Se connecter')}
       </Button>
     </form>
-    <p className="auth-switch">{register ? 'Vous avez déjà un compte ?' : 'Première démonstration ?'}{' '}
-      <Link to={register ? '/connexion' : '/inscription'} state={state}>{register ? 'Se connecter' : 'Créer un compte'}</Link>
-    </p>
+    <p className="auth-switch">Votre compte est créé par l'administrateur de la plateforme.</p>
     {import.meta.env.DEV && !preview && <a className="preview-entry" href="/atelier.html"><FlaskConical size={17} aria-hidden="true" />Ouvrir l’aperçu de développement<ArrowRight size={16} aria-hidden="true" /></a>}
   </div>
 }

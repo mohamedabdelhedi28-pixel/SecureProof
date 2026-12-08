@@ -102,9 +102,8 @@ export function AccessDeniedPage() {
 }
 
 export function SessionExpiredPage() {
-  const { state } = useLocation()
   return <ContentState topLevel icon={Clock3} title={"Session expirée"}
-    action={<LinkButton to="/connexion" state={state}>Revenir à la connexion</LinkButton>}>
+    action={<LinkButton to="/connexion">Revenir à la connexion</LinkButton>}>
     {"Connectez-vous de nouveau pour accéder à votre espace de travail."}
   </ContentState>
 }

@@ -19,6 +19,11 @@ GRANT SELECT, INSERT                 ON secureproof.audit_log        TO 'securep
 --    ^ append-only: even a compromised application cannot rewrite or erase its traces.
 GRANT SELECT, INSERT                 ON secureproof.document_verifications TO 'secureproof_app'@'%';
 --    ^ append-only too: the verification history is evidence (EF-10).
+GRANT SELECT, INSERT                 ON secureproof.distributions    TO 'secureproof_app'@'%';
+GRANT UPDATE (revoked_at, revoked_by) ON secureproof.distributions   TO 'secureproof_app'@'%';
+--    ^ a distribution is never deleted; only its revocation may be written (column grant),
+--      and only once (trigger below).
+GRANT SELECT, INSERT                 ON secureproof.distribution_downloads TO 'secureproof_app'@'%';
 GRANT SELECT, INSERT, DELETE         ON secureproof.revoked_sessions TO 'secureproof_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON secureproof.login_locks      TO 'secureproof_app'@'%';
 
@@ -44,3 +49,32 @@ CREATE TRIGGER document_verifications_no_update BEFORE UPDATE ON secureproof.doc
 
 CREATE TRIGGER document_verifications_no_delete BEFORE DELETE ON secureproof.document_verifications
     FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'document_verifications is append-only';
+
+-- 3. Distributions (phase 4): revocation only, once; downloads append-only ------------------
+DROP TRIGGER IF EXISTS distributions_revocation_only;
+DROP TRIGGER IF EXISTS distributions_no_delete;
+DROP TRIGGER IF EXISTS distribution_downloads_no_update;
+DROP TRIGGER IF EXISTS distribution_downloads_no_delete;
+
+DELIMITER //
+CREATE TRIGGER distributions_revocation_only BEFORE UPDATE ON secureproof.distributions
+    FOR EACH ROW BEGIN
+        IF OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL OR NEW.revoked_by IS NULL
+           OR NOT (NEW.id <=> OLD.id) OR NOT (NEW.document_id <=> OLD.document_id)
+           OR NOT (NEW.recipient_id <=> OLD.recipient_id) OR NOT (NEW.distributed_by <=> OLD.distributed_by)
+           OR NOT (NEW.fingerprint_id <=> OLD.fingerprint_id) OR NOT (NEW.copy_sha256 <=> OLD.copy_sha256)
+           OR NOT (NEW.copy_storage_key <=> OLD.copy_storage_key) OR NOT (NEW.distributed_at <=> OLD.distributed_at)
+           OR NOT (NEW.association_hmac <=> OLD.association_hmac) OR NOT (NEW.hmac_key_version <=> OLD.hmac_key_version) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'distributions: only a single revocation is allowed';
+        END IF;
+    END//
+DELIMITER ;
+
+CREATE TRIGGER distributions_no_delete BEFORE DELETE ON secureproof.distributions
+    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'distributions are kept as evidence';
+
+CREATE TRIGGER distribution_downloads_no_update BEFORE UPDATE ON secureproof.distribution_downloads
+    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'distribution_downloads is append-only';
+
+CREATE TRIGGER distribution_downloads_no_delete BEFORE DELETE ON secureproof.distribution_downloads
+    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'distribution_downloads is append-only';

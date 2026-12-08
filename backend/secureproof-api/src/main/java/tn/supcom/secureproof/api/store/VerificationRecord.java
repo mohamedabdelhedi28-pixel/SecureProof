@@ -7,6 +7,7 @@ import java.time.Instant;
  *
  * @param documentId the matched document, null when none matched
  * @param extractedId the hidden identifier found in the file, null when none
+ * @param distributionId the distributed copy whose exact hash was submitted, null otherwise
  */
 public record VerificationRecord(
         String id,
@@ -15,5 +16,12 @@ public record VerificationRecord(
         String extractedId,
         VerificationStatus status,
         String performedBy,
-        Instant verifiedAt
-) {}
+        Instant verifiedAt,
+        String distributionId
+) {
+
+    public VerificationRecord(String id, String documentId, String submittedSha256, String extractedId,
+                              VerificationStatus status, String performedBy, Instant verifiedAt) {
+        this(id, documentId, submittedSha256, extractedId, status, performedBy, verifiedAt, null);
+    }
+}

@@ -21,6 +21,11 @@ public enum AuditEventType {
     DOCUMENT_VERIFY_FAILURE,
     DOCUMENT_DELETE,
 
+    // Distributions (phase 4)
+    DISTRIBUTION_CREATED,
+    DISTRIBUTION_REVOKED,
+    DISTRIBUTION_DOWNLOAD,
+
     // Request-level protections
     ACCESS_DENIED,
     CSRF_REJECTED,

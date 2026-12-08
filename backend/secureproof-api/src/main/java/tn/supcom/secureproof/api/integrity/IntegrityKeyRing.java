@@ -2,6 +2,7 @@ package tn.supcom.secureproof.api.integrity;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
+import tn.supcom.secureproof.api.engine.MarkingKeys;
 import tn.supcom.secureproof.audit.ChainedAuditService;
 import tn.supcom.secureproof.common.config.Settings;
 import tn.supcom.secureproof.common.crypto.KeyLoader;
@@ -42,6 +43,8 @@ public class IntegrityKeyRing {
     public static final String KEY_SETTING_PREFIX = "secureproof.integrity.hmac-key.v";
     static final int KEY_BYTES = 32;
     private static final byte[] DOMAIN = "secureproof/document-association/v1".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] DISTRIBUTION_DOMAIN = "secureproof/distribution-association/v1".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] SEED_DOMAIN = "secureproof/marking-seed/v1".getBytes(StandardCharsets.US_ASCII);
 
     private int currentVersion;
     private Map<Integer, byte[]> keys;
@@ -99,11 +102,63 @@ public class IntegrityKeyRing {
     public record Seal(int keyVersion, String hmacHex) {}
 
     public Seal seal(Association a) {
-        return new Seal(currentVersion, HexFormat.of().formatHex(mac(keys.get(currentVersion), a)));
+        return seal(DOMAIN, fields(a));
     }
 
     /** Constant-time check; false for an unknown key version or a malformed value. */
     public boolean verify(Association a, int keyVersion, String hmacHex) {
+        return verify(DOMAIN, fields(a), keyVersion, hmacHex);
+    }
+
+    private static String[] fields(Association a) {
+        return new String[]{a.documentId(), a.embeddedId(), a.originalSha256(), a.protectedSha256()};
+    }
+
+    // ---- distributions (EF-11 .. EF-16, EF-T3) ----------------------------------------------
+
+    /**
+     * What binds a marked copy to its recipient: a change of recipient, fingerprint, file or
+     * date in the database is detected (the DB account cannot forge the HMAC).
+     */
+    public record DistributionAssociation(String distributionId, String documentId, String recipientId,
+                                          String fingerprintId, String copySha256, String distributedAt) {}
+
+    public Seal seal(DistributionAssociation a) {
+        return seal(DISTRIBUTION_DOMAIN, fields(a));
+    }
+
+    public boolean verify(DistributionAssociation a, int keyVersion, String hmacHex) {
+        return verify(DISTRIBUTION_DOMAIN, fields(a), keyVersion, hmacHex);
+    }
+
+    private static String[] fields(DistributionAssociation a) {
+        return new String[]{a.distributionId(), a.documentId(), a.recipientId(), a.fingerprintId(),
+                a.copySha256(), a.distributedAt()};
+    }
+
+    /**
+     * Seeds of a distribution's marks, derived with the key version that sealed it: recomputable
+     * for detection, unpredictable without the key, never stored, and one distribution's seeds
+     * reveal nothing about another's (HMAC as a PRF, domain-separated by purpose).
+     *
+     * @throws IllegalArgumentException for an unknown key version
+     */
+    public MarkingKeys markingKeys(int keyVersion, String distributionId, long fingerprint) {
+        byte[] key = keys.get(keyVersion);
+        if (key == null) throw new IllegalArgumentException("Unknown integrity key version");
+        return new MarkingKeys(
+                mac(key, SEED_DOMAIN, "watermark", Objects.requireNonNull(distributionId)),
+                mac(key, SEED_DOMAIN, "fingerprint", distributionId),
+                fingerprint);
+    }
+
+    // ---- HMAC -------------------------------------------------------------------------------
+
+    private Seal seal(byte[] domain, String... fields) {
+        return new Seal(currentVersion, HexFormat.of().formatHex(mac(keys.get(currentVersion), domain, fields)));
+    }
+
+    private boolean verify(byte[] domain, String[] fields, int keyVersion, String hmacHex) {
         byte[] key = keys.get(keyVersion);
         if (key == null || hmacHex == null || hmacHex.length() != 64) return false;
         byte[] expected;
@@ -112,16 +167,19 @@ public class IntegrityKeyRing {
         } catch (IllegalArgumentException e) {
             return false;
         }
-        return MessageDigest.isEqual(mac(key, a), expected);
+        return MessageDigest.isEqual(mac(key, domain, fields), expected);
     }
 
-    /** Length-prefixed fields: no two different associations give the same MAC input. */
-    private static byte[] mac(byte[] key, Association a) {
+    /**
+     * Domain first, then length-prefixed fields: no two different inputs give the same MAC
+     * input, and a MAC computed for one purpose is never valid for another.
+     */
+    private static byte[] mac(byte[] key, byte[] domain, String... fields) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(key, "HmacSHA256"));
-            update(mac, DOMAIN);
-            for (String field : new String[]{a.documentId(), a.embeddedId(), a.originalSha256(), a.protectedSha256()}) {
+            update(mac, domain);
+            for (String field : fields) {
                 update(mac, Objects.requireNonNull(field, "association field").getBytes(StandardCharsets.UTF_8));
             }
             return mac.doFinal();

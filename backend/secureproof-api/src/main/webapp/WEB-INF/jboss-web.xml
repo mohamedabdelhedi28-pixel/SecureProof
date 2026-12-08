@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<jboss-web xmlns="https://www.jboss.com/xml/ns/javaee"
-           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-           xsi:schemaLocation="https://www.jboss.com/xml/ns/javaee https://www.jboss.org/schema/jbossas/jboss-web_16_0.xsd"
-           version="16.0">
+<jboss-web>
     <context-root>/api</context-root>
+    <virtual-host>default-host</virtual-host>
 </jboss-web>

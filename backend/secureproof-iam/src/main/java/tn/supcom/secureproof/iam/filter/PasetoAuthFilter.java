@@ -15,7 +15,7 @@ import tn.supcom.secureproof.iam.paseto.TokenClaims;
 import tn.supcom.secureproof.iam.session.CurrentSession;
 import tn.supcom.secureproof.iam.session.SessionCookies;
 import tn.supcom.secureproof.iam.session.SessionRevocationList;
-import tn.supcom.secureproof.iam.store.InMemoryIdentityStore;
+import tn.supcom.secureproof.iam.store.IdentityStore;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -41,7 +41,7 @@ public class PasetoAuthFilter implements ContainerRequestFilter {
     public static final long MAX_SESSION_SECONDS = 8 * 3600L;
 
     @Inject PasetoV4Public paseto;
-    @Inject InMemoryIdentityStore identityStore;
+    @Inject IdentityStore identityStore;
     @Inject SessionRevocationList revocations;
     @Inject CurrentSession currentSession;
     @Inject RequestMetadata requestMetadata;

@@ -17,15 +17,16 @@ Plateforme de protection et de traçabilité de documents PDF par stéganographi
 ```
 secureproof/
 ├── backend/                       (Maven multi-modules)
+│   ├── db/                        Scripts SQL MySQL : schema.sql, mysql-security.sql (droits + triggers)
 │   ├── secureproof-common/        JAR — configuration, chargement des secrets, erreurs RFC 9457, rate limiting
 │   ├── secureproof-pdf-engine/    JAR — validation des fichiers PDF (magic bytes, taille)
 │   ├── secureproof-iam/           JAR — authentification PASETO v4.public + hachage Argon2id
 │   ├── secureproof-audit/         JAR — journal d'audit append-only avec chaînage HMAC-SHA256
-│   └── secureproof-api/           WAR — ressources JAX-RS, gestion d'erreurs RFC 9457
+│   └── secureproof-api/           WAR — ressources JAX-RS, gestion d'erreurs RFC 9457, persistence.xml
 └── frontend/                      React 18 + TypeScript + Vite (PWA/SPA)
 ```
 
-**Stack :** Java 25 · Jakarta EE 11 · WildFly 42 · MySQL 9.x (planifié) · React 18 + Vite
+**Stack :** Java 25 · Jakarta EE 11 · WildFly 42 · JPA (Hibernate 7.4) · MySQL 8.4 LTS · React 18 + Vite
 
 ---
 
@@ -51,11 +52,23 @@ secureproof/
 - **Limitation de débit** (D-02) : 100 requêtes/min/IP et 5 imports/min/utilisateur → `429` + `Retry-After`.
 
 ### Journal d'audit (secureproof-audit)
-- **Append-only** : `CopyOnWriteArrayList` protégé par `ReentrantLock` — aucune suppression possible sans rupture de chaîne.
+- **Append-only, à trois niveaux** : l'application n'a aucune méthode de modification ; le compte MySQL n'a que `SELECT, INSERT` sur `audit_log` ; des triggers refusent `UPDATE`/`DELETE` même à un compte privilégié.
 - **Chaînage HMAC-SHA256** : chaque entrée couvre ses propres champs + le HMAC de l'entrée précédente → insertion, modification ou suppression rompent la chaîne, détectée par `verifyChain()`.
 - **LogSanitizer** : neutralise les injections CRLF (`\r\n` → `[CRLF]`) et masque les valeurs sensibles (mots de passe, tokens, secrets) avant écriture dans le journal.
 - Chaque entrée contient compte, action, résultat, horodatage UTC, **IP et identifiant de requête** ; champs encodés avec leur longueur avant HMAC.
 - Clé HMAC lue depuis la configuration ; vérification quotidienne de la chaîne et ancrage de la tête dans un fichier indépendant (`AuditIntegrityJob`).
+- La chaîne continue après un redémarrage (tête relue en base). Les valeurs sont normalisées **avant** signature (longueur des colonnes, UTF-8 valide, horodatage à la microseconde) : ce qui est relu est exactement ce qui a été signé.
+- Une entrée d'audit est validée dans sa propre transaction (`REQUIRES_NEW`) : un refus garde sa trace même si l'opération est annulée. Si l'audit ne peut pas être écrit, la requête échoue (fail closed).
+
+### Persistance (MySQL, JPA)
+- **Le schéma appartient au DBA, pas à l'application** : `backend/db/schema.sql` crée les tables ; Hibernate ne fait que **valider** (`hbm2ddl=validate`) et refuse de démarrer si le schéma ne correspond pas aux entités.
+- **Moindre privilège** (E-02, T-03) : le compte `secureproof_app` n'a que les droits DML nécessaires, table par table (pas de `DELETE` sur `users`, pas de DDL, pas de `GRANT`). Voir `backend/db/mysql-security.sql`.
+- **Aucun identifiant dans l'application** : la datasource `java:jboss/datasources/SecureProofDS` est définie dans WildFly avec des expressions `${env.…}` ; `standalone.xml` ne contient jamais le mot de passe. Connexion **TLS** (`sslMode=REQUIRED` en dev, `VERIFY_IDENTITY` en prod).
+- **Injection SQL** (T-04) : uniquement des requêtes JPQL à paramètres liés, aucune concaténation.
+- Contraintes en base en plus des contrôles applicatifs : email unique, rôle dans une liste fermée (`CHECK`), clé étrangère document → propriétaire.
+- **Données sensibles au repos** : mots de passe en Argon2id ; les verrous de connexion sont indexés par le SHA-256 de l'identifiant (les emails tentés ne sont pas stockés en clair) ; les fichiers PDF restent sur disque, hors base.
+- Persistés et donc conservés au redémarrage : comptes, documents, journal d'audit, **sessions révoquées** (une déconnexion reste effective) et **verrous de connexion** (un redémarrage ne débloque pas un compte attaqué).
+- Verrou pessimiste sur les administrateurs lors d'un changement de rôle/statut : deux administrateurs ne peuvent pas se rétrograder mutuellement en même temps et laisser l'application sans admin. Verrouillage optimiste (`version`) sur les comptes.
 
 ### Gestion des erreurs
 - `GlobalExceptionMapper` : unique point d'entrée pour toutes les exceptions JAX-RS.
@@ -80,11 +93,12 @@ secureproof/
 - Maven 3.9+
 - Node.js 22+
 - WildFly 42 (`$JBOSS_HOME` pointant sur l'installation)
+- MySQL 8.4 LTS (ou Docker)
 
 ### Build complet
 
 ```bash
-# Backend (compile + tests unitaires + test d'architecture)
+# Backend (compile + tests unitaires + test d'architecture + tests JPA sur H2 avec le vrai schema.sql)
 mvn -f backend/pom.xml clean package
 
 # Frontend (PWA)
@@ -104,12 +118,32 @@ npm --prefix frontend run build
 
 Les scripts CLI WildFly (`deploy/default-host.cli`, `deploy/add-api.cli`) configurent Undertow, les en-têtes de sécurité et déploient le WAR `secureproof-api.war`.
 
+### Base de données (une fois par environnement, avant le premier déploiement du WAR)
+
+```bash
+# 1. DBA : schéma, compte applicatif, droits et triggers
+mysql -u root -p -e "CREATE DATABASE secureproof"
+mysql -u root -p secureproof < backend/db/schema.sql
+mysql -u root -p -e "CREATE USER 'secureproof_app'@'%' IDENTIFIED BY '<mot de passe fort>' REQUIRE SSL"
+mysql -u root -p < backend/db/mysql-security.sql
+
+# 2. Environnement de WildFly (secret store ou variables d'environnement du service)
+export SECUREPROOF_DB_URL='jdbc:mysql://localhost:3306/secureproof?sslMode=REQUIRED&connectionTimeZone=UTC'
+export SECUREPROOF_DB_USER=secureproof_app
+export SECUREPROOF_DB_PASSWORD='<mot de passe fort>'
+
+# 3. Pilote + datasource (WildFly démarré ; mysql-connector-j-9.3.0.jar dans le répertoire courant)
+$JBOSS_HOME/bin/jboss-cli.sh --connect --file=deploy/add-datasource.cli --properties=deploy/db-dev.properties
+```
+
 ### Variables d'environnement
 
 | Variable | Description | Exemple |
 |---|---|---|
 | `JBOSS_HOME` | Répertoire d'installation WildFly 42 | `/opt/wildfly-42` |
 | `WILDFLY_CONTROLLER` | Adresse du contrôleur de gestion | `remote+https://localhost:9993` |
+| `SECUREPROOF_DB_URL` | URL JDBC lue par la datasource WildFly | `jdbc:mysql://…/secureproof?sslMode=VERIFY_IDENTITY&connectionTimeZone=UTC` |
+| `SECUREPROOF_DB_USER` / `SECUREPROOF_DB_PASSWORD` | Compte MySQL applicatif (jamais commité) | `secureproof_app` / — |
 
 ---
 
@@ -147,9 +181,9 @@ Par défaut l'application est en mode **prod** : si un secret manque, le déploi
 | Propriété (`-D…` / `/system-property=`) | Variable d'env. | Rôle |
 |---|---|---|
 | `secureproof.mode` | `SECUREPROOF_MODE` | `dev` autorise des clés éphémères et un admin au mot de passe généré (affiché dans les logs) |
-| `secureproof.paseto.seed` | `SECUREPROOF_PASETO_SEED` | 32 octets base64 (`openssl rand -base64 32`) — signe les sessions |
-| `secureproof.audit.hmac-key` | `SECUREPROOF_AUDIT_HMAC_KEY` | 32 octets base64 — chaîne d'audit |
-| `secureproof.admin.email` / `secureproof.admin.password` | `SECUREPROOF_ADMIN_EMAIL` / `…_PASSWORD` | Administrateur initial |
+| `secureproof.paseto.seed` | `SECUREPROOF_PASETO_SEED` | 32 octets base64 (`openssl rand -base64 32`) — signe les sessions. Fixe : la changer déconnecte tout le monde |
+| `secureproof.audit.hmac-key` | `SECUREPROOF_AUDIT_HMAC_KEY` | 32 octets base64 — chaîne d'audit. **Ne jamais la changer** : le journal existant deviendrait invérifiable |
+| `secureproof.admin.email` / `secureproof.admin.password` | `SECUREPROOF_ADMIN_EMAIL` / `…_PASSWORD` | Administrateur initial, créé au démarrage s'il n'existe pas (un compte existant n'est jamais modifié) |
 | `secureproof.cors.allowed-origins` | `SECUREPROOF_CORS_ALLOWED_ORIGINS` | Origines autorisées pour les requêtes modifiant l'état (défaut : `https://secureproof.local,https://www.secureproof.local`) |
 | `secureproof.storage.dir` | `SECUREPROOF_STORAGE_DIR` | Stockage privé des PDF (défaut : `${jboss.server.data.dir}/secureproof/documents`) |
 | `secureproof.audit.anchor-file` | `SECUREPROOF_AUDIT_ANCHOR_FILE` | Fichier d'ancrage quotidien, sur un emplacement indépendant |
@@ -163,17 +197,23 @@ Les secrets ne doivent jamais être commités (Gitleaks bloque la CI) ; en produ
 
 ### Lancer en local (dev)
 ```bash
+# MySQL dans Docker, accessible uniquement depuis la machine
+docker run -d --name sp-mysql -p 127.0.0.1:3306:3306 -e MYSQL_ROOT_PASSWORD='<root>' -e MYSQL_DATABASE=secureproof mysql:8.4
+# puis les étapes 1 à 3 de « Base de données » ci-dessus (mysql via : docker exec -i sp-mysql mysql -uroot -p…)
+
 mvn -f backend/pom.xml clean package
 cp backend/secureproof-api/target/secureproof-api.war $JBOSS_HOME/standalone/deployments/
 $JBOSS_HOME/bin/standalone.sh -Dsecureproof.mode=dev
-# Le mot de passe de admin@secureproof.local est affiché dans le log au démarrage.
+# Le mot de passe de admin@secureproof.local est affiché dans le log au premier démarrage.
+# En mode dev sans clés configurées, les clés sont éphémères : fixer SECUREPROOF_PASETO_SEED et
+# SECUREPROOF_AUDIT_HMAC_KEY pour garder sessions et chaîne d'audit valides d'un redémarrage à l'autre.
 ```
 
 ## CI/CD
 
 Le workflow GitHub Actions (`.github/workflows/ci.yml`) enchaîne :
 1. **Gitleaks** — détection de secrets dans l'historique Git.
-2. **Build + tests Java 25** — compilation Maven, tests unitaires, `EndpointSecurityArchitectureTest`.
+2. **Build + tests Java 25** — compilation Maven, tests unitaires, `EndpointSecurityArchitectureTest`, tests de persistance (Hibernate + H2 en mode MySQL, sur le vrai `schema.sql`).
 3. **Build PWA Vite** — compilation frontend TypeScript.
 
 ---

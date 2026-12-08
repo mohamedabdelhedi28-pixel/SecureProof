@@ -28,6 +28,7 @@ import java.time.Instant;
 public class SessionRenewalFilter implements ContainerResponseFilter {
 
     static final long RENEW_AFTER_SECONDS = 10 * 60L;
+    private static final System.Logger LOG = System.getLogger(SessionRenewalFilter.class.getName());
 
     @Inject PasetoV4Public paseto;
     @Inject SessionRevocationList revocations;
@@ -45,9 +46,16 @@ public class SessionRenewalFilter implements ContainerResponseFilter {
         if (now - claims.iat() < RENEW_AFTER_SECONDS) return;
         if (now - claims.authTime() >= PasetoAuthFilter.MAX_SESSION_SECONDS) return;
 
+        try {
+            // Revoke first: if the database refuses (e.g. two parallel requests renewing the
+            // same token), keep the current session rather than fail the user's request.
+            revocations.revoke(claims.jti(), claims.exp());
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.DEBUG, "Session renewal skipped", e);
+            return;
+        }
         TokenClaims renewed = PasetoV4Public.renewedClaims(claims, currentSession.user().role());
         res.getHeaders().add(HttpHeaders.SET_COOKIE,
                 SessionCookies.session(paseto.issue(renewed), PasetoV4Public.TTL_SECONDS));
-        revocations.revoke(claims.jti(), claims.exp());
     }
 }

@@ -20,7 +20,7 @@ import tn.supcom.secureproof.iam.resource.dto.ChangeStatusRequest;
 import tn.supcom.secureproof.iam.resource.dto.CreateUserRequest;
 import tn.supcom.secureproof.iam.resource.dto.UserDto;
 import tn.supcom.secureproof.iam.session.CurrentSession;
-import tn.supcom.secureproof.iam.store.InMemoryIdentityStore;
+import tn.supcom.secureproof.iam.store.IdentityStore;
 
 import java.time.Duration;
 import java.util.List;
@@ -38,7 +38,7 @@ public class AdminUserResource {
 
     static final Duration RECENT_AUTH = Duration.ofMinutes(10);
 
-    @Inject InMemoryIdentityStore identityStore;
+    @Inject IdentityStore identityStore;
     @Inject CurrentSession currentSession;
     @Inject ChainedAuditService audit;
     @Inject RequestMetadata requestMetadata;

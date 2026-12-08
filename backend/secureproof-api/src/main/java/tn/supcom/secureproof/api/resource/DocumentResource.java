@@ -13,7 +13,7 @@ import tn.supcom.secureproof.api.filter.RateLimits;
 import tn.supcom.secureproof.api.storage.Filenames;
 import tn.supcom.secureproof.api.storage.PdfStorage;
 import tn.supcom.secureproof.api.store.DocumentRecord;
-import tn.supcom.secureproof.api.store.InMemoryDocumentStore;
+import tn.supcom.secureproof.api.store.DocumentRepository;
 import tn.supcom.secureproof.audit.AuditContext;
 import tn.supcom.secureproof.audit.AuditEventType;
 import tn.supcom.secureproof.audit.ChainedAuditService;
@@ -31,6 +31,7 @@ import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.UUID;
 
@@ -47,7 +48,7 @@ public class DocumentResource {
 
     static final long MAX_BYTES = PdfMagicBytesValidator.MAX_PDF_SIZE_BYTES;
 
-    @Inject InMemoryDocumentStore store;
+    @Inject DocumentRepository store;
     @Inject PdfStorage storage;
     @Inject RateLimits rateLimits;
     @Inject ChainedAuditService audit;
@@ -85,7 +86,7 @@ public class DocumentResource {
         String sha256 = sha256Hex(content);
         String storageKey = storage.store(content);
         DocumentRecord doc = new DocumentRecord(UUID.randomUUID().toString(), actor, filename, sha256,
-                content.length, storageKey, Instant.now());
+                content.length, storageKey, Instant.now().truncatedTo(ChronoUnit.MICROS));
         store.save(doc);
         audit.record(AuditEventType.DOCUMENT_UPLOAD, ctx, "SUCCESS",
                 "Imported " + doc.id() + " (" + filename + ", " + content.length + " bytes, sha256=" + sha256 + ")");

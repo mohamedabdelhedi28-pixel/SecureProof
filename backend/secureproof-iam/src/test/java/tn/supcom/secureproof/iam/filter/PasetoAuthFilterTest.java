@@ -7,8 +7,9 @@ import tn.supcom.secureproof.iam.model.UserRole;
 import tn.supcom.secureproof.iam.paseto.PasetoTestSupport;
 import tn.supcom.secureproof.iam.paseto.PasetoV4Public;
 import tn.supcom.secureproof.iam.paseto.TokenClaims;
-import tn.supcom.secureproof.iam.session.SessionRevocationList;
-import tn.supcom.secureproof.iam.store.InMemoryIdentityStore;
+import tn.supcom.secureproof.iam.session.InMemorySessionRevocationList;
+import tn.supcom.secureproof.iam.store.IdentityStore;
+import tn.supcom.secureproof.iam.store.InMemoryUserRepository;
 
 import java.time.Instant;
 
@@ -24,8 +25,8 @@ class PasetoAuthFilterTest {
     void setUp() {
         filter = new PasetoAuthFilter();
         filter.paseto = PasetoTestSupport.newProvider();
-        filter.identityStore = new InMemoryIdentityStore();
-        filter.revocations = new SessionRevocationList();
+        filter.identityStore = new IdentityStore(new InMemoryUserRepository());
+        filter.revocations = new InMemorySessionRevocationList();
         bob = filter.identityStore.create("bob@x.tn", "bob's long password".toCharArray(), UserRole.EMETTEUR);
         admin = filter.identityStore.create("admin@x.tn", "admin long password".toCharArray(), UserRole.ADMIN);
     }

@@ -1,9 +1,15 @@
 package tn.supcom.secureproof.iam.session;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HexFormat;
+import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 
@@ -15,7 +21,9 @@ import java.util.function.LongSupplier;
  *   so the lock itself reveals nothing about which accounts exist.
  * - 10 failures in 5 min across all logins raise a SECURITY_ALERT (once per window).
  *
- * TODO (phase 2): persist lock state so a restart does not reset it.
+ * Locks are persisted ({@link LoginLockStore}, keyed by SHA-256 of the login): restarting
+ * the server does not unlock an account under attack. The failure counters before a lock
+ * stay in memory: a restart only gives an attacker at most 4 more tries per login.
  */
 @ApplicationScoped
 public class LoginThrottle {
@@ -29,28 +37,27 @@ public class LoginThrottle {
 
     private final LongSupplier clock;
     private final ConcurrentHashMap<String, Deque<Long>> failures = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Long> lockedUntil = new ConcurrentHashMap<>();
     private final Deque<Long> globalFailures = new ArrayDeque<>();
     private long lastAlertAt = Long.MIN_VALUE;
 
+    @Inject
+    LoginLockStore locks;
+
     public LoginThrottle() {
-        this(System::currentTimeMillis);
+        this.clock = System::currentTimeMillis;
     }
 
-    LoginThrottle(LongSupplier clock) {
+    LoginThrottle(LoginLockStore locks, LongSupplier clock) {
+        this.locks = locks;
         this.clock = clock;
     }
 
     /** @return seconds left on the lock, or 0 if the login may be attempted. */
     public long lockedForSeconds(String key) {
-        Long until = lockedUntil.get(key);
-        if (until == null) return 0;
-        long remaining = until - clock.getAsLong();
-        if (remaining <= 0) {
-            lockedUntil.remove(key, until);
-            return 0;
-        }
-        return (remaining + 999) / 1000;
+        OptionalLong until = locks.lockedUntil(hash(key));
+        if (until.isEmpty()) return 0;
+        long remaining = until.getAsLong() - clock.getAsLong();
+        return remaining <= 0 ? 0 : (remaining + 999) / 1000;
     }
 
     /** @return true if this failure just locked the login. */
@@ -68,12 +75,14 @@ public class LoginThrottle {
             while (!d.isEmpty() && now - d.peekFirst() >= FAILURE_WINDOW_MS) d.pollFirst();
             d.addLast(now);
             if (d.size() >= MAX_FAILURES) {
-                lockedUntil.put(k, now + LOCK_DURATION_MS);
                 locked[0] = true;
                 return null; // start counting afresh after the lock
             }
             return d;
         });
+        if (locked[0]) {
+            locks.lock(hash(key), now + LOCK_DURATION_MS);
+        }
         return locked[0];
     }
 
@@ -97,5 +106,14 @@ public class LoginThrottle {
             return true;
         }
         return false;
+    }
+
+    static String hash(String key) {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(d);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 }

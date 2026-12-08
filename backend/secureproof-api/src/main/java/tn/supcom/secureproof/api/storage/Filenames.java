@@ -20,10 +20,14 @@ public final class Filenames {
         // Keep only the last path segment: "../../etc/passwd" -> "passwd", "C:\\x\\a.pdf" -> "a.pdf"
         int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
         name = name.substring(slash + 1);
-        // Control characters, characters forbidden on common file systems, quotes (header injection)
-        name = name.replaceAll("[\\p{Cntrl}<>:\"|?*;]", "_").strip();
+        // Control characters, characters forbidden on common file systems, quotes (header injection),
+        // unpaired surrogates (not valid UTF-8: the database would refuse the row)
+        name = name.replaceAll("[\\p{Cntrl}\\p{Cs}<>:\"|?*;]", "_").strip();
         while (name.startsWith(".")) name = name.substring(1);
-        if (name.length() > MAX_LENGTH) name = name.substring(0, MAX_LENGTH);
+        if (name.length() > MAX_LENGTH) {
+            int end = Character.isHighSurrogate(name.charAt(MAX_LENGTH - 1)) ? MAX_LENGTH - 1 : MAX_LENGTH;
+            name = name.substring(0, end); // never cut a character in half
+        }
         return name.isBlank() ? DEFAULT : name;
     }
 }

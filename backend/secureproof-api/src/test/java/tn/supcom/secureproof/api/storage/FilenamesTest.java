@@ -30,4 +30,13 @@ class FilenamesTest {
         assertEquals(Filenames.DEFAULT, Filenames.sanitize(null));
         assertEquals(200, Filenames.sanitize("x".repeat(1000)).length());
     }
+
+    @Test
+    void resultIsAlwaysValidUtf16_soTheDatabaseAcceptsIt() {
+        String lock = "🔒"; // one emoji = two UTF-16 units
+        String cut = Filenames.sanitize("x".repeat(199) + lock + ".pdf");
+        assertEquals("x".repeat(199), cut, "the emoji straddling the limit is dropped, not halved");
+        assertEquals("a_b.pdf", Filenames.sanitize("a\uD83Db.pdf"));
+        assertEquals("a" + lock + ".pdf", Filenames.sanitize("a" + lock + ".pdf"));
+    }
 }

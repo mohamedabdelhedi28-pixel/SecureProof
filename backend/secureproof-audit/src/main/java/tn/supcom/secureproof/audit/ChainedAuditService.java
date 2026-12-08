@@ -2,6 +2,7 @@ package tn.supcom.secureproof.audit;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 import tn.supcom.secureproof.common.crypto.KeyLoader;
 
 import javax.crypto.Mac;
@@ -12,10 +13,9 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
-import java.util.Collections;
+import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -25,24 +25,39 @@ import java.util.concurrent.locks.ReentrantLock;
  * Fields are length-prefixed before hashing, so moving characters from one field to
  * another (e.g. an actor containing a separator) always changes the HMAC.
  *
- * The HMAC key comes from {@code secureproof.audit.hmac-key} (32 bytes, base64), so the
- * chain stays verifiable across restarts. In dev mode an ephemeral key may be used.
+ * Entries are persisted through {@link AuditStore} (MySQL in production) and the chain
+ * continues across restarts: the head is reloaded from the database on first use.
+ * The HMAC key comes from {@code secureproof.audit.hmac-key} (32 bytes, base64); it must
+ * stay the same across restarts, or older entries can no longer be verified.
  *
- * TODO (phase 2): persist entries in the database and anchor {@link #head()} daily
- * in an independent location (SEC-AUD-06).
+ * Values are made storable *before* hashing (unpaired surrogates replaced, length capped
+ * to the column size): what is stored is exactly what was signed, so a reload never
+ * reports a false "chain broken".
  */
 @ApplicationScoped
 public class ChainedAuditService {
 
     public static final String KEY_SETTING = "secureproof.audit.hmac-key";
+    /** Column sizes of table audit_log. */
+    static final int MAX_ACTOR = 128;
+    static final int MAX_REQUEST_ID = 64;
+    static final int MAX_SOURCE_IP = 64;
+    static final int MAX_OUTCOME = 16;
+    static final int MAX_DETAIL = 1024;
+
     private static final String GENESIS_HMAC = "0".repeat(64);
     private static final String HMAC_ALGO = "HmacSHA256";
+    private static final int VERIFY_BATCH = 500;
+
+    @Inject
+    AuditStore store;
 
     private byte[] hmacKey;
-    private final CopyOnWriteArrayList<AuditEntry> log = new CopyOnWriteArrayList<>();
     private final ReentrantLock chainLock = new ReentrantLock();
-    private long sequence = 0;
-    private String lastHmac = GENESIS_HMAC;
+    /** Guarded by chainLock. */
+    private boolean headLoaded;
+    private long sequence;
+    private String lastHmac;
 
     @PostConstruct
     void init() {
@@ -56,66 +71,124 @@ public class ChainedAuditService {
         this.hmacKey = key.clone();
     }
 
+    /** For tests outside the container. */
+    void init(byte[] key, AuditStore auditStore) {
+        init(key);
+        this.store = auditStore;
+    }
+
     /** Kept for callers that have no client IP (background jobs, tests). */
     public void record(AuditEventType type, String actor, String correlationId,
                        String outcome, String detail) {
         record(type, new AuditContext(actor, correlationId, null), outcome, detail);
     }
 
+    /**
+     * Fails closed: if the entry cannot be stored, the exception propagates and the
+     * request fails, rather than an action happening without a trace.
+     */
     public void record(AuditEventType type, AuditContext ctx, String outcome, String detail) {
         AuditContext c = ctx == null ? AuditContext.system() : ctx;
-        String actor = LogSanitizer.sanitize(c.actor());
-        String requestId = LogSanitizer.sanitize(c.requestId());
-        String sourceIp = LogSanitizer.sanitize(c.sourceIp());
-        String safeOutcome = LogSanitizer.sanitize(outcome);
-        String safeDetail = LogSanitizer.sanitize(detail);
+        String actor = clean(c.actor(), MAX_ACTOR);
+        String requestId = clean(c.requestId(), MAX_REQUEST_ID);
+        String sourceIp = clean(c.sourceIp(), MAX_SOURCE_IP);
+        String safeOutcome = clean(outcome, MAX_OUTCOME);
+        String safeDetail = clean(detail, MAX_DETAIL);
 
         chainLock.lock();
         try {
-            long seq = ++sequence;
-            Instant now = Instant.now();
-            String prev = lastHmac;
-            String hmac = computeHmac(seq, type, actor, requestId, sourceIp, now, safeOutcome, safeDetail, prev);
-            log.add(new AuditEntry(seq, type, actor, requestId, sourceIp, now, safeOutcome, safeDetail, prev, hmac));
+            loadHeadIfNeeded();
+            long seq = sequence + 1;
+            // the database keeps microseconds: same value, hence same HMAC, after a reload
+            Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+            String hmac = computeHmac(seq, type, actor, requestId, sourceIp, now, safeOutcome, safeDetail, lastHmac);
+            try {
+                store.append(new AuditEntry(seq, type, actor, requestId, sourceIp, now,
+                        safeOutcome, safeDetail, lastHmac, hmac));
+            } catch (RuntimeException e) {
+                // e.g. another node took this sequence number: re-read the head next time
+                headLoaded = false;
+                throw e;
+            }
+            sequence = seq;
             lastHmac = hmac;
         } finally {
             chainLock.unlock();
         }
     }
 
+    /**
+     * Re-reads the whole log from the store, in batches, and checks sequence continuity,
+     * links and HMACs.
+     */
     public boolean verifyChain() {
         String prev = GENESIS_HMAC;
         long expectedSeq = 1;
-        for (AuditEntry e : List.copyOf(log)) {
-            if (e.sequenceNumber() != expectedSeq++) return false;
-            if (!e.prevHmac().equals(prev)) return false;
-            String expected = computeHmac(e.sequenceNumber(), e.eventType(), e.actor(), e.correlationId(),
-                    e.sourceIp(), e.timestamp(), e.outcome(), e.detail(), prev);
-            if (!MessageDigest.isEqual(
-                    e.hmac().getBytes(StandardCharsets.UTF_8),
-                    expected.getBytes(StandardCharsets.UTF_8))) {
-                return false;
+        while (true) {
+            List<AuditEntry> batch = store.range(expectedSeq, VERIFY_BATCH);
+            for (AuditEntry e : batch) {
+                if (e.sequenceNumber() != expectedSeq++) return false;
+                if (!e.prevHmac().equals(prev)) return false;
+                String expected = computeHmac(e.sequenceNumber(), e.eventType(), e.actor(), e.correlationId(),
+                        e.sourceIp(), e.timestamp(), e.outcome(), e.detail(), prev);
+                if (!MessageDigest.isEqual(
+                        e.hmac().getBytes(StandardCharsets.UTF_8),
+                        expected.getBytes(StandardCharsets.UTF_8))) {
+                    return false;
+                }
+                prev = e.hmac();
             }
-            prev = e.hmac();
+            if (batch.size() < VERIFY_BATCH) return true;
         }
-        return true;
     }
 
     /** Sequence number and HMAC of the last entry: the value to anchor externally. */
     public ChainHead head() {
         chainLock.lock();
         try {
+            loadHeadIfNeeded();
             return new ChainHead(sequence, lastHmac);
         } finally {
             chainLock.unlock();
         }
     }
 
-    public List<AuditEntry> getLog() {
-        return Collections.unmodifiableList(log);
+    /** Newest first. */
+    public List<AuditEntry> latest(int limit, int offset) {
+        return store.latest(limit, offset);
+    }
+
+    public long count() {
+        return store.count();
     }
 
     public record ChainHead(long sequenceNumber, String hmac) {}
+
+    private void loadHeadIfNeeded() {
+        if (headLoaded) return;
+        var last = store.last();
+        sequence = last.map(AuditEntry::sequenceNumber).orElse(0L);
+        lastHmac = last.map(AuditEntry::hmac).orElse(GENESIS_HMAC);
+        headLoaded = true;
+    }
+
+    /** Sanitised (CRLF, secrets), valid UTF-16 and at most {@code max} characters. */
+    static String clean(String value, int max) {
+        String s = LogSanitizer.sanitize(value);
+        StringBuilder out = new StringBuilder(Math.min(s.length(), max));
+        for (int i = 0; i < s.length() && out.length() < max; i++) {
+            char ch = s.charAt(i);
+            if (Character.isHighSurrogate(ch) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
+                if (out.length() + 2 > max) break; // never cut a character in half
+                out.append(ch).append(s.charAt(++i));
+            } else if (Character.isSurrogate(ch)) {
+                out.append('�'); // unpaired: not storable as UTF-8
+            } else {
+                out.append(ch);
+            }
+        }
+        return out.toString();
+    }
 
     private String computeHmac(long seq, AuditEventType type, String actor, String requestId,
                                String sourceIp, Instant ts, String outcome, String detail, String prev) {

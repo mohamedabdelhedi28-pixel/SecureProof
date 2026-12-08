@@ -1,4 +1,5 @@
--- SecureProof — MySQL rights and audit-log protection. Run as DBA, after schema.sql.
+-- SecureProof — MySQL rights and audit-log protection. Run as DBA, after schema.sql and the
+-- numbered migrations (002_...), and again after every new migration.
 --
 -- Accounts are created beforehand, with passwords taken from the secret store / environment
 -- (never written in this repository), e.g.:
@@ -16,6 +17,8 @@ GRANT SELECT, INSERT, UPDATE         ON secureproof.users            TO 'securep
 GRANT SELECT, INSERT, UPDATE, DELETE ON secureproof.documents        TO 'secureproof_app'@'%';
 GRANT SELECT, INSERT                 ON secureproof.audit_log        TO 'secureproof_app'@'%';
 --    ^ append-only: even a compromised application cannot rewrite or erase its traces.
+GRANT SELECT, INSERT                 ON secureproof.document_verifications TO 'secureproof_app'@'%';
+--    ^ append-only too: the verification history is evidence (EF-10).
 GRANT SELECT, INSERT, DELETE         ON secureproof.revoked_sessions TO 'secureproof_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON secureproof.login_locks      TO 'secureproof_app'@'%';
 
@@ -27,9 +30,17 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON secureproof.login_locks      TO 'securep
 --    Dropping a trigger needs the TRIGGER privilege, which the application does not have.
 DROP TRIGGER IF EXISTS audit_log_no_update;
 DROP TRIGGER IF EXISTS audit_log_no_delete;
+DROP TRIGGER IF EXISTS document_verifications_no_update;
+DROP TRIGGER IF EXISTS document_verifications_no_delete;
 
 CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON secureproof.audit_log
     FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'audit_log is append-only';
 
 CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON secureproof.audit_log
     FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'audit_log is append-only';
+
+CREATE TRIGGER document_verifications_no_update BEFORE UPDATE ON secureproof.document_verifications
+    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'document_verifications is append-only';
+
+CREATE TRIGGER document_verifications_no_delete BEFORE DELETE ON secureproof.document_verifications
+    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'document_verifications is append-only';

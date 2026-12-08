@@ -17,6 +17,7 @@
         <class>tn.supcom.secureproof.iam.session.LoginLockEntity</class>
         <class>tn.supcom.secureproof.audit.AuditEntryEntity</class>
         <class>tn.supcom.secureproof.api.store.DocumentEntity</class>
+        <class>tn.supcom.secureproof.api.store.VerificationEntity</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
 
         <properties>

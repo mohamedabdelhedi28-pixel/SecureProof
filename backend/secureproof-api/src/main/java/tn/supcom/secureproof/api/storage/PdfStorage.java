@@ -34,6 +34,15 @@ public class PdfStorage {
 
     private Path root;
 
+    public PdfStorage() {
+        // for CDI
+    }
+
+    /** For tests: storage rooted in the given directory. */
+    public PdfStorage(Path rootDir) {
+        init(rootDir);
+    }
+
     @PostConstruct
     void init() {
         init(resolveRoot());

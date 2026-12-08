@@ -6,6 +6,7 @@ import jakarta.persistence.EntityTransaction;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceUnitTransactionType;
 import tn.supcom.secureproof.api.store.DocumentEntity;
+import tn.supcom.secureproof.api.store.VerificationEntity;
 import tn.supcom.secureproof.audit.AuditEntryEntity;
 import tn.supcom.secureproof.iam.session.LoginLockEntity;
 import tn.supcom.secureproof.iam.session.RevokedSessionEntity;
@@ -24,7 +25,8 @@ import java.util.UUID;
 
 /**
  * Real Hibernate on an in-memory H2 database (MySQL mode) loaded with the production
- * schema script (backend/db/schema.sql), with the same settings as persistence.xml —
+ * schema scripts (backend/db/schema.sql then the numbered migrations), with the same
+ * settings as persistence.xml —
  * in particular hibernate.hbm2ddl.auto=validate: if an entity and the script disagree,
  * creating the factory fails.
  */
@@ -32,9 +34,12 @@ public final class JpaTestSupport implements AutoCloseable {
 
     public static final List<Class<?>> ENTITIES = List.of(
             UserEntity.class, RevokedSessionEntity.class, LoginLockEntity.class,
-            AuditEntryEntity.class, DocumentEntity.class);
+            AuditEntryEntity.class, DocumentEntity.class, VerificationEntity.class);
 
-    public static final Path SCHEMA = Path.of("..", "db", "schema.sql");
+    /** The DBA scripts, in the order they are applied in production. */
+    public static final List<Path> SCRIPTS = List.of(
+            Path.of("..", "db", "schema.sql"),
+            Path.of("..", "db", "002_document_protection.sql"));
 
     public final String jdbcUrl;
     public final EntityManagerFactory emf;
@@ -63,18 +68,23 @@ public final class JpaTestSupport implements AutoCloseable {
     }
 
     private Connection runSchemaScript() {
-        if (!Files.isRegularFile(SCHEMA)) {
-            throw new IllegalStateException("Schema script not found: " + SCHEMA.toAbsolutePath());
-        }
+        Connection c;
         try {
-            Connection c = DriverManager.getConnection(jdbcUrl, "sa", "");
-            try (Statement st = c.createStatement()) {
-                st.execute("RUNSCRIPT FROM '" + SCHEMA.toAbsolutePath().normalize().toString().replace('\\', '/') + "'");
-            }
-            return c;
+            c = DriverManager.getConnection(jdbcUrl, "sa", "");
         } catch (SQLException e) {
-            throw new IllegalStateException("schema.sql does not run on H2 (MySQL mode)", e);
+            throw new IllegalStateException("Cannot open the H2 test database", e);
         }
+        for (Path script : SCRIPTS) {
+            if (!Files.isRegularFile(script)) {
+                throw new IllegalStateException("Schema script not found: " + script.toAbsolutePath());
+            }
+            try (Statement st = c.createStatement()) {
+                st.execute("RUNSCRIPT FROM '" + script.toAbsolutePath().normalize().toString().replace('\\', '/') + "'");
+            } catch (SQLException e) {
+                throw new IllegalStateException(script.getFileName() + " does not run on H2 (MySQL mode)", e);
+            }
+        }
+        return c;
     }
 
     /** Plain JDBC, to play an attacker or a DBA looking at the raw rows. */

@@ -43,7 +43,12 @@ class JpaDocumentRepositoryTest {
 
     private static DocumentRecord doc(String owner, String name, Instant at) {
         return new DocumentRecord(UUID.randomUUID().toString(), owner, name, "a".repeat(64), 1234,
-                UUID.randomUUID().toString(), at.truncatedTo(ChronoUnit.MICROS));
+                UUID.randomUUID().toString(), at.truncatedTo(ChronoUnit.MICROS), protection());
+    }
+
+    static DocumentRecord.Protection protection() {
+        return new DocumentRecord.Protection(UUID.randomUUID().toString(), "b".repeat(64),
+                UUID.randomUUID().toString(), "OPAC,PDFSTEG", "c".repeat(64), 1);
     }
 
     @Test
@@ -84,5 +89,33 @@ class JpaDocumentRepositoryTest {
         DocumentRecord orphan = doc(UUID.randomUUID().toString(), "x.pdf", Instant.now());
         assertThrows(RuntimeException.class, () -> docs.save(orphan));
         assertTrue(docs.findById(orphan.id()).isEmpty());
+    }
+
+    @Test
+    void protection_isReadBack_andFoundByEmbeddedId() {
+        DocumentRecord d = doc(alice.id(), "p.pdf", Instant.now());
+        docs.save(d);
+        assertEquals(d, docs.findByEmbeddedId(d.protection().embeddedId()).orElseThrow());
+        assertTrue(docs.findByEmbeddedId(UUID.randomUUID().toString()).isEmpty());
+        assertTrue(docs.findByEmbeddedId(null).isEmpty());
+    }
+
+    @Test
+    void legacyDocumentWithoutProtection_isStillReadable() {
+        DocumentRecord d = new DocumentRecord(UUID.randomUUID().toString(), alice.id(), "old.pdf", "a".repeat(64),
+                10, UUID.randomUUID().toString(), Instant.now().truncatedTo(ChronoUnit.MICROS), null);
+        docs.save(d);
+        assertNull(docs.findById(d.id()).orElseThrow().protection());
+    }
+
+    @Test
+    void embeddedId_isUnique() {
+        DocumentRecord a = doc(alice.id(), "a.pdf", Instant.now());
+        docs.save(a);
+        DocumentRecord.Protection same = new DocumentRecord.Protection(a.protection().embeddedId(), "d".repeat(64),
+                UUID.randomUUID().toString(), "PDFSTEG", "e".repeat(64), 1);
+        DocumentRecord clash = new DocumentRecord(UUID.randomUUID().toString(), bob.id(), "b.pdf", "a".repeat(64),
+                1, UUID.randomUUID().toString(), Instant.now().truncatedTo(ChronoUnit.MICROS), same);
+        assertThrows(RuntimeException.class, () -> docs.save(clash));
     }
 }

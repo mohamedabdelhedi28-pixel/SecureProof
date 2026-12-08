@@ -4,7 +4,8 @@
 -- no DDL rights (least privilege) and Hibernate only *validates* the schema at startup
 -- (hibernate.hbm2ddl.auto=validate). Rights and audit-log protection: mysql-security.sql.
 --
--- Version 1 — phase 2 (persistence). Any later change = a new numbered script.
+-- Version 1 (= migration 001) — phase 2 (persistence). Any later change = a new numbered
+-- script, applied in order: 002_document_protection.sql (phase 3), ...
 --
 -- Portability note: this file is also executed by the unit tests on H2 (MySQL mode), so
 -- keep to plain CREATE TABLE / CREATE INDEX syntax here (no triggers, no procedures).

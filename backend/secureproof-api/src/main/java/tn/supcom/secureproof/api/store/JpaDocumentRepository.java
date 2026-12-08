@@ -37,6 +37,16 @@ public class JpaDocumentRepository implements DocumentRepository {
     }
 
     @Override
+    public Optional<DocumentRecord> findByEmbeddedId(String embeddedId) {
+        if (embeddedId == null) return Optional.empty();
+        return em.createQuery("SELECT d FROM DocumentEntity d WHERE d.embeddedId = :eid", DocumentEntity.class)
+                .setParameter("eid", embeddedId)
+                .getResultStream()
+                .findFirst()
+                .map(DocumentEntity::toModel);
+    }
+
+    @Override
     public List<DocumentRecord> findByOwner(String ownerId) {
         return em.createQuery("SELECT d FROM DocumentEntity d WHERE d.ownerId = :owner "
                         + "ORDER BY d.uploadedAt DESC, d.id", DocumentEntity.class)
